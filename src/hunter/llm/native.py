@@ -583,8 +583,13 @@ class NativeProvider:
             )
 
         usage = body.get("usage") or {}
+        # Some providers (customin, devora) return content=null with the actual
+        # answer in reasoning_content. Fall back to it so the turn is not empty.
+        _text = message.get("content") or ""
+        if not _text:
+            _text = message.get("reasoning_content") or ""
         return TurnResult(
-            text=message.get("content") or "",
+            text=_text,
             reasoning=message.get("reasoning_content") or "",
             tool_calls=tuple(tool_calls),
             finish_reason=choice.get("finish_reason") or ("tool_calls" if tool_calls else "stop"),
