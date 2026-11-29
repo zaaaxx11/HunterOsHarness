@@ -59,7 +59,10 @@ def _build_config(
         interval_s=15.0,
         high_water=8,
         dry_run=False,
-        once=True,
+        # once=False: the RAG loop must keep cycling until the wall-time
+        # deadline. once=True made every multi-target hunt exit after a single
+        # cycle (~5 min) instead of running the full --time budget.
+        once=False,
         manage_daemon=False,
         run_inline=True,
         provider=provider,
