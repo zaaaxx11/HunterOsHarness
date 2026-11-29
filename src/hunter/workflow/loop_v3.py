@@ -1015,7 +1015,12 @@ class HuntLoop:
             else:
                 self._round_errors = 0
                 produced = int(stats.get("added", 0) or 0) + int(stats.get("chains", 0) or 0)
-                self._idle_streak = 0 if produced else self._idle_streak + 1
+                # LLM activity (tool calls) also counts as progress: a round that
+                # re-audits the target and makes tool calls is not idle even if it
+                # files nothing new. Only a round with ZERO tool calls AND zero
+                # new findings is truly idle — that is the idle-spin guard.
+                llm_activity = int(stats.get("tool_calls", 0) or 0)
+                self._idle_streak = 0 if (produced or llm_activity) else self._idle_streak + 1
             save(state, self.state_path)  # persist BEFORE any idle wait
             self._ran += 1
 
