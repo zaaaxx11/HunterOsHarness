@@ -36,16 +36,17 @@ from typing import Any
 
 from hunter.errors import HunterError
 from hunter.llm.base import ClassifiedError, StreamCb, ToolCall, TurnResult
-from hunter.llm.rate_control import breaker as _breaker
-from hunter.llm.rate_control import limiter as _limiter
-from hunter.llm.rate_control import throttle as _throttle
-from hunter.llm.response_cache import ResponseCache, cache_key as _cache_key
 from hunter.llm.config import (
     FallbackEntry,
     HunterConfig,
     resolve_key,
     resolve_model,
 )
+from hunter.llm.rate_control import breaker as _breaker
+from hunter.llm.rate_control import limiter as _limiter
+from hunter.llm.rate_control import throttle as _throttle
+from hunter.llm.response_cache import ResponseCache
+from hunter.llm.response_cache import cache_key as _cache_key
 
 __all__ = ["NativeProvider"]
 
@@ -301,7 +302,7 @@ class NativeProvider:
             model=model,
             base_url=base_url.rstrip("/"),
             api_key=api_key or "",
-            timeout=int(tier_cfg.timeout or 300),  # was 120 — slow providers need more
+            timeout=int(tier_cfg.timeout or 900),  # Allow slow provider cold starts.
             reasoning_effort=getattr(tier_cfg, "reasoning_effort", "") or "",
         )
 
@@ -315,7 +316,7 @@ class NativeProvider:
             model=model,
             base_url=(getattr(entry, "base_url", "") or self._provider_base_url(provider) or "").rstrip("/"),
             api_key=(getattr(entry, "api_key", "") or self._provider_key(provider) or ""),
-            timeout=int(getattr(entry, "timeout", 0) or 300),  # was 120
+            timeout=int(getattr(entry, "timeout", 0) or 900),
         )
 
     def _provider_block(self, name: str) -> Any:
@@ -473,7 +474,20 @@ class NativeProvider:
             return self._transport, False
         import httpx
 
-        return httpx.Client(timeout=float(timeout), follow_redirects=False), True
+        return httpx.Client(
+            timeout=float(timeout),
+            follow_redirects=False,
+            # Browser-like UA: some upstreams (e.g. Cloudflare-fronted endpoints)
+            # answer the default python-httpx UA with an HTML bot challenge
+            # instead of JSON.
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/126.0.0.0 Safari/537.36"
+                )
+            },
+        ), True
 
     # ------------------------------------------------------- normalization --
 

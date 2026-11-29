@@ -470,7 +470,7 @@ class Ledger:
         )
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA synchronous=NORMAL")
-        self._conn.execute("PRAGMA busy_timeout=5000")
+        self._conn.execute("PRAGMA busy_timeout=30000")
         # Fire delete-side triggers even for REPLACE-shaped writes on this
         # connection (belt and braces on top of the *_no_replace triggers).
         self._conn.execute("PRAGMA recursive_triggers=ON")
