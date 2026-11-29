@@ -127,10 +127,10 @@ def run_targets(
         errors[index] = error
 
     if parallel and len(specs) > 1:
-        # Cap workers at 2 (not 3): the shared SQLite ledger (WAL) still
-        # contends under 3+ concurrent writers, producing "database is locked"
-        # on multi-target hunts. 2 keeps parallelism without the lock storm.
-        workers = max(1, min(int(max_workers), len(specs), 2))
+        # Cap workers at 1: the shared SQLite ledger (WAL) still
+        # contends under any concurrency, producing "database is locked"
+        # on multi-target hunts. Sequential is safe.
+        workers = 1
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
             futures = [
                 pool.submit(

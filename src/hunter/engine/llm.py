@@ -280,9 +280,23 @@ class LLMEngine:
             # Debunk: deterministic replay for every finding still CANDIDATE.
             # This — not the model — promotes findings to VERIFIED (RULE-E2).
             debunk_verified = 0
-            for finding in list(ctx.ledger.findings(run_id)):
-                if finding.status is FindingStatus.CANDIDATE and debunk_pass(finding, tool_ctx) == "verified":
-                    debunk_verified += 1
+            debunk_errors: list[str] = []
+            try:
+                for finding in list(ctx.ledger.findings(run_id)):
+                    if finding.status is FindingStatus.CANDIDATE:
+                        try:
+                            verdict = debunk_pass(finding, tool_ctx)
+                            if verdict == "verified":
+                                debunk_verified += 1
+                        except Exception as exc:  # noqa: BLE001
+                            err = f"{finding.id}: {type(exc).__name__}: {exc}"[:200]
+                            debunk_errors.append(err)
+            except Exception as exc:  # noqa: BLE001
+                debunk_errors.append(f"ledger: {type(exc).__name__}: {exc}"[:200])
+            if debunk_errors:
+                ctx.emit("engine_event", {
+                    "stage": "debunk_failures", "errors": debunk_errors,
+                })
 
             findings = ctx.ledger.findings(run_id)
             stats: dict[str, Any] = {
