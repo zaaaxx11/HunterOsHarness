@@ -159,6 +159,23 @@ def _is_open_redirect_claim(klass: str, title: str, endpoint: str, description: 
     return "open redirect" in hay or "open-redirect" in hay or "external_link" in hay
 
 
+def _needs_auto_poc(klass: str, title: str, endpoint: str, description: str) -> bool:
+    """True when the claim needs an auto-generated PoC artifact.
+
+    poc_path is append-only (set at INSERT only), so any finding that could be
+    promoted to VERIFIED must carry a PoC at creation. Covers open-redirect and
+    missing-security-headers claims — both are deterministic-recheckable and
+    were previously stuck at candidate because no poc_path was bound.
+    """
+    if _is_open_redirect_claim(klass, title, endpoint, description):
+        return True
+    hay = " ".join(str(x or "") for x in (klass, title, endpoint, description)).lower()
+    return any(k in hay for k in (
+        "missing header", "missing-headers", "security header",
+        "csp", "x-frame-options", "x-content-type-options",
+    ))
+
+
 def _write_open_redirect_claim_poc(ctx: ToolContext, evidence_ids: list[str]) -> str | None:
     """Write a minimal runnable PoC for an open-redirect claim.
 
@@ -649,7 +666,7 @@ def _create_finding_request(args: dict[str, Any], ctx: ToolContext) -> ToolOutco
     # candidate even when debunk_pass reproduces the redirect. Write a minimal
     # runnable PoC from the bound http_exchange evidence so the artifact exists
     # before the claim does.
-    if poc_path is None and _is_open_redirect_claim(klass, title, endpoint, description):
+    if poc_path is None and _needs_auto_poc(klass, title, endpoint, description):
         _bound = _normalize_evidence_ids(args.get("evidence_ids"))
         poc_path = _write_open_redirect_claim_poc(ctx, _bound)
 
