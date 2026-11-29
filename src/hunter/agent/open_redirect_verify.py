@@ -44,12 +44,42 @@ def _verify_open_redirect(ctx: ToolContext, finding: Finding) -> bool | None:
     if "://" not in endpoint:
         base = str(getattr(ctx, "target_url", "") or "").rstrip("/")
         endpoint = f"{base}{endpoint if endpoint.startswith('/') else '/' + endpoint}"
+    # Extract the attacker-controlled domain from the finding's evidence
+    # (the URL parameter value the agent tested). Fall back to evil.com.
+    attacker_host = "evil.com"
+    try:
+        ev_ids = list(getattr(finding, "evidence_ids", ()) or ())
+        if ev_ids:
+            rows = {}
+            try:
+                for eid in ev_ids:
+                    row = ctx.ledger._conn.execute(  # noqa: SLF001
+                        "SELECT data FROM evidence WHERE id=?", (eid,)
+                    ).fetchone()
+                    if row:
+                        import json as _json
+                        rows[eid] = _json.loads(row[0])
+            except Exception:  # noqa: BLE001
+                rows = {}
+            for data in rows.values():
+                u = str(data.get("url", ""))
+                if "url=" in u or "redirect=" in u or "next=" in u:
+                    from urllib.parse import parse_qs as _pq, urlparse as _up
+                    q = _pq(_up(u).query)
+                    for k in ("url", "next", "redirect", "target", "to", "dest", "goto"):
+                        if k in q and q[k]:
+                            attacker_host = _up(q[k][0]).hostname or attacker_host
+                            break
+                    if attacker_host != "evil.com":
+                        break
+    except Exception:  # noqa: BLE001
+        pass
     try:
         p = urlparse(endpoint)
         qs = parse_qs(p.query, keep_blank_values=True)
         for key in ("url", "next", "redirect", "target", "to", "dest", "goto"):
             if key in qs or not qs:
-                qs[key] = ["https://evil.com/"]
+                qs[key] = [f"https://{attacker_host}/"]
         attack = urlunparse(p._replace(query=urlencode(qs, doseq=True)))
     except Exception:  # noqa: BLE001
         attack = endpoint
@@ -64,7 +94,7 @@ def _verify_open_redirect(ctx: ToolContext, finding: Finding) -> bool | None:
         loc = ""
     status = int(getattr(resp, "status", 0) or 0)
     # Instant redirect: 3xx with Location to the attacker host.
-    if 300 <= status < 400 and "evil.com" in loc:
+    if 300 <= status < 400 and attacker_host in loc:
         return True
     body = str(getattr(resp, "response_body", "") or "")
     # Interstitial open redirect: 200 page that embeds the attacker URL as a
