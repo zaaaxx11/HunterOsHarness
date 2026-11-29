@@ -98,15 +98,19 @@ def _verify_open_redirect(ctx: ToolContext, finding: Finding) -> bool | None:
         return True
     body = str(getattr(resp, "response_body", "") or "")
     # Interstitial open redirect: 200 page that embeds the attacker URL as a
-    # clickable link (user must click). Common pattern: <a href='...'>evil</a>
-    # or a "Continue to X" button. This is a valid (low) open redirect.
-    if status == 200 and "evil.com" in body:
-        import re as _re
-        if _re.search(r'(href|src|action)\s*=\s*["\']?[^"\'>\s]*evil\.com', body, _re.I):
+    # clickable link (user must click). Check for the attacker host from evidence.
+    if status == 200:
+        if attacker_host != "evil.com" and attacker_host in body:
             return True
-        if "whitelist" in body.lower() or "not allowed" in body.lower():
-            return False
-        # Body reflects the attacker host in a link-like context.
-        if "external" in body.lower() or "continue" in body.lower() or "redirect" in body.lower():
+        if "evil.com" in body:
+            import re as _re
+            if _re.search(r'(href|src|action)\s*=\s*["\']?[^"\'>\s]*evil\.com', body, _re.I):
+                return True
+            if "whitelist" in body.lower() or "not allowed" in body.lower():
+                return False
+            if "external" in body.lower() or "continue" in body.lower() or "redirect" in body.lower():
+                return True
+        # Fallback: attacker host anywhere in body
+        if attacker_host in body:
             return True
     return False
