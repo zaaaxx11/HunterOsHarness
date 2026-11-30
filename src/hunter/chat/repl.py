@@ -869,6 +869,8 @@ def banner(engine: ChatEngine) -> Panel:
         session_id=engine.session_id,
         mode=mode,
     )
+    lines.append("")
+    lines.append("  /help commands · /quit exit · Ctrl-C ×2 quit · ↑↓ shell history · Esc clear")
     body = Text("\n".join(lines))
     return Panel(body, title="hunter chat", border_style=PALETTE["base"], subtitle="Evidence or Nothing")
 
@@ -931,7 +933,9 @@ def run_repl(
     if "ask_fn" not in engine.options:
         def _console_ask(prompt: str, default: str = "") -> str:
             try:
-                return console.input(prompt).strip()
+                from hunter.cli.menu import text_input
+
+                return text_input(console, prompt, default=default)
             except (EOFError, KeyboardInterrupt):
                 return ""
         engine.options["ask_fn"] = _console_ask

@@ -14,15 +14,22 @@ import contextlib
 from pathlib import Path
 from typing import Any
 
-from rich.markup import escape
 from rich.text import Text
 from textual import work
+from textual.binding import Binding
 from textual.containers import Vertical
-from textual.widgets import Input, RichLog
+from textual.widgets import Footer, Input, RichLog
 
 
 class ChatPane(Vertical, can_focus=True):
     """A single chat surface wrapping the ChatEngine."""
+
+    BINDINGS = [
+        Binding("up", "history_prev", "↑ history", show=False),
+        Binding("down", "history_next", "↓ history", show=False),
+        Binding("escape", "clear_input", "Esc clear", show=False),
+        Binding("ctrl+c", "quit_chat", "Ctrl-C quit", show=False),
+    ]
 
     def __init__(
         self,
@@ -37,23 +44,39 @@ class ChatPane(Vertical, can_focus=True):
         self._provider_name = provider_name
         self._session_name = session_name
         self._engine: Any = None
+        self._history: list[str] = []
+        self._history_pos: int = 0
 
     def compose(self) -> Any:
-        from textual.containers import Vertical
-        from textual.widgets import Input, RichLog
-
-        yield RichLog(id="chat-log", markup=True, highlight=True, wrap=True, max_lines=5000, auto_scroll=True)
-        yield Input(placeholder="Chat with HunterOs…  ( /help for commands )", id="chat-input")
+        yield RichLog(
+            id="chat-log",
+            markup=True,
+            highlight=True,
+            wrap=True,
+            max_lines=5000,
+            auto_scroll=True,
+        )
+        yield Input(
+            placeholder="Chat with HunterOs…  (/help commands · /quit exit · ↑↓ history)",
+            id="chat-input",
+        )
+        yield Footer()
 
     def on_mount(self) -> None:
         self._init_engine()
         log = self.query_one("#chat-log", RichLog)
-        log.write(Text("HunterOs Chat — type /help for commands, /scan URL to hunt", style="dim italic"))
+        log.write(
+            Text(
+                "HunterOs Chat — /help commands · /quit exit · ↑↓ history",
+                style="dim italic",
+            )
+        )
         self.query_one("#chat-input", Input).focus()
 
     def _init_engine(self) -> None:
         with contextlib.suppress(Exception):
             from hunter.chat.repl import ChatEngine
+
             self._engine = ChatEngine(
                 state_dir=self._state_dir,
                 session=self._session_name,
@@ -65,24 +88,61 @@ class ChatPane(Vertical, can_focus=True):
         if not text:
             return
         event.input.value = ""
+        self._history.append(text)
+        self._history_pos = len(self._history)
         log = self.query_one("#chat-log", RichLog)
         log.write(Text(f"│ {text}", style="bold"))
         await self._do_turn(text, log)
 
-    @worker(exclusive=True, group="chat", exit_on_error=False)
+    @work(exclusive=True, group="chat", exit_on_error=False)
     async def _do_turn(self, text: str, log: RichLog) -> None:
         if self._engine is None:
             self._init_engine()
         if self._engine is None:
-            log.write(Text("Chat engine not available — check your LLM config.", style="red"))
+            log.write(
+                Text("Chat engine not available — check your LLM config.", style="red")
+            )
             return
         try:
             output = await asyncio.to_thread(self._engine.handle_text, text)
-            for line in output.get("lines", []) or []:
-                log.write(Text(line))
-            # Also check for fallback keys
-            reply = output.get("reply") or ""
+            reply = getattr(output, "text", "") or ""
             if reply:
-                log.write(Text(reply))
+                for line in reply.splitlines():
+                    log.write(Text(line))
+            if getattr(output, "quit", False):
+                self.app.exit()
+                return
+            if isinstance(output, dict):
+                for line in output.get("lines", []) or []:
+                    log.write(Text(line))
+                reply2 = output.get("reply") or ""
+                if reply2:
+                    log.write(Text(reply2))
+                if output.get("quit"):
+                    self.app.exit()
+                    return
         except Exception as exc:
             log.write(Text(f"└ Error: {type(exc).__name__}: {exc}", style="red"))
+
+    def action_history_prev(self) -> None:
+        if not self._history:
+            return
+        inp = self.query_one("#chat-input", Input)
+        if self._history_pos > 0:
+            self._history_pos -= 1
+            inp.value = self._history[self._history_pos]
+
+    def action_history_next(self) -> None:
+        inp = self.query_one("#chat-input", Input)
+        if self._history_pos < len(self._history) - 1:
+            self._history_pos += 1
+            inp.value = self._history[self._history_pos]
+        else:
+            self._history_pos = len(self._history)
+            inp.value = ""
+
+    def action_clear_input(self) -> None:
+        self.query_one("#chat-input", Input).value = ""
+
+    def action_quit_chat(self) -> None:
+        self.app.exit()
