@@ -232,11 +232,11 @@ if ($localCheckout) {
     & $venvPython -m pip install -e "$scriptDir" --disable-pip-version-check
     if ($LASTEXITCODE -ne 0) { Write-Fail "Editable install failed - see the pip output above." }
 } else {
-    Write-Step "Installing hunteros-harness from PyPI"
-    & $venvPython -m pip install hunteros-harness --disable-pip-version-check
+    Write-Step "Installing hunteros-harness from GitHub ($RepoUrl)"
+    & $venvPython -m pip install "git+$RepoUrl" --disable-pip-version-check
     if ($LASTEXITCODE -ne 0) {
-        Write-Step "PyPI install failed - falling back to git ($RepoUrl)"
-        & $venvPython -m pip install "git+$RepoUrl" --disable-pip-version-check
+        Write-Step "GitHub install failed - falling back to PyPI"
+        & $venvPython -m pip install hunteros-harness --disable-pip-version-check
         if ($LASTEXITCODE -ne 0) {
             Write-Fail "All install sources failed. Check the RepoUrl and your network, then re-run."
         }
