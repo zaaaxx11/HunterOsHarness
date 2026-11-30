@@ -688,7 +688,12 @@ def _read_raw_config() -> dict:
 
 
 def _default_ask(console: Console, prompt: str, default: str) -> str:
-    """The default confirm prompt: console.input with EOFError -> default."""
+    """The default confirm prompt: arrow-key toggle when interactive, else text."""
+    from hunter.cli.menu import confirm_menu, is_interactive
+
+    if is_interactive():
+        ok = confirm_menu(console, prompt, default_yes=(default.lower() == "y"))
+        return "y" if ok else "n"
     try:
         reply = console.input(f"{prompt} [y/N] ", markup=False)
     except EOFError:

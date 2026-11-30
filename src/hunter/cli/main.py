@@ -386,7 +386,21 @@ def hunt(
     if not time_opt and daemon_target is None and (json_out or not _stdin_isatty()):
         time_opt = "21600"
     elif not time_opt and daemon_target is None:
-        time_opt = typer.prompt("Time budget? (seconds — 21600 = 6h)", default="21600")
+        from hunter.cli.menu import interactive_menu
+
+        presets = [
+            ("30s", "quick test"),
+            ("1800", "30 min"),
+            ("10800", "3 hours (recommended)"),
+            ("21600", "6 hours"),
+            ("86400", "24 hours"),
+        ]
+        labels = [f"{label} — {desc}" for label, desc in presets]
+        chosen = interactive_menu(
+            console, labels, prompt_text="Time budget:", default_index=2,
+            footer_text="↑↓ navigate · Enter select · Esc back",
+        )
+        time_opt = chosen.split(" — ")[0] if chosen else "10800"
     # Free-form description: if the single argument is not a URL/dir, ask the
     # LLM to extract concrete targets from it.
     if len(targets or []) == 1:
@@ -1128,10 +1142,12 @@ def loop(
             _loop_cfg.model_tiers.get("orchestrator", None), "provider", None
         ) if hasattr(_loop_cfg, "model_tiers") else None
         if _primary_prov and not _resolve_key_loop(_primary_prov, _loop_cfg):
-            import builtins
-            _key = builtins.input(
-                f"API key for provider '{_primary_prov}' not found. "
-                f"Paste it now (will be saved to ~/.hunter/keys.env): "
+            from hunter.cli.menu import text_input
+
+            _key = text_input(
+                console,
+                f"API key for provider '{_primary_prov}' not found — paste it now "
+                f"(saved to ~/.hunter/keys.env)",
             ).strip()
             if _key:
                 from hunter.llm.keys import keys_env_path, write_keys_env

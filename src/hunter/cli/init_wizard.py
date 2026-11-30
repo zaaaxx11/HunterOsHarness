@@ -329,7 +329,17 @@ def run_init_wizard(
         if provider is None and not yes:
             for line in MODE_PICKER_LINES:
                 console.print(line, markup=False, highlight=False)
-            reply = ask("mode", "1").strip().lower()
+            # Arrow-key menu when interactive; text fallback otherwise.
+            from hunter.cli.menu import interactive_menu
+            chosen = interactive_menu(
+                console, ["Quick (recommended)", "Advanced (per-role)", "Blank Slate"],
+                prompt_text="Select a mode:", default_index=0,
+                footer_text="↑↓ navigate · Enter select · Esc back", ask=ask, ask_prompt="mode",
+            )
+            if chosen is None:
+                reply = ask("mode", "1").strip().lower()
+            else:
+                reply = {"Quick (recommended)": "1", "Advanced (per-role)": "2", "Blank Slate": "3"}.get(chosen, "1")
             if reply in ("2", "advanced"):
                 answers.mode = "advanced"
             elif reply in ("3", "blank", "blank slate"):
@@ -473,9 +483,12 @@ def run_init_wizard(
 
         # ---- web automation (skipped headless: --yes never prompts) -----------
         if not yes:
-            reply = ask("Enable web automation (browser-driven hunting)? [y/N]", "")
-            if reply.strip().lower() in ("y", "yes"):
-                answers.browser = True
+            from hunter.cli.menu import confirm_menu
+
+            answers.browser = confirm_menu(
+                console, "Enable web automation (browser-driven hunting)?", default_yes=False, ask=ask,
+            )
+            if answers.browser:
                 notes.append(BROWSER_NOTE_HONEST)
             console.print(f"browser: {'on' if answers.browser else 'off'}",
                           markup=False, highlight=False)

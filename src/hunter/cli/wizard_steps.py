@@ -298,9 +298,19 @@ def pick_model(
         for index, entry in enumerate(models, start=1):
             console.print(f"{_MENU_INDENT}{index}. {_tag(entry)}", markup=False, highlight=False)
         console.print(f"{_MENU_INDENT}m. type a model id manually", markup=False, highlight=False)
-        reply = ask("model", "1").strip()
-        if reply.isdigit() and 1 <= int(reply) <= len(models):
-            return models[int(reply) - 1]
+        # Arrow-key menu when interactive; text fallback otherwise.
+        from hunter.cli.menu import interactive_menu
+        chosen = interactive_menu(
+            console, [_tag(entry) for entry in models],
+            prompt_text="Select a model:", default_index=0,
+            footer_text="↑↓ navigate · Enter select · Esc back", ask=ask, ask_prompt="model",
+        )
+        if chosen is None:
+            return ask("model id", models[0]).strip() or models[0]
+        # chosen may be the tagged string "model [tool]" — strip tag, match original
+        base = chosen.split("  [")[0].strip()
+        if base in models:
+            return base
         return ask("model id", models[0]).strip() or models[0]
     if known is not None and known.base_url and not known.key_env:
         # A local/keyless server exposed nothing: the caller printed the

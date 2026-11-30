@@ -124,16 +124,23 @@ def run_model_picker(
         note = known.note if known is not None else "any OpenAI-compatible base URL"
         suffix = f" ({url})" if url else ""
         console.print(f"  {index}. {name:12} — {note}{suffix}", markup=False, highlight=False)
-    reply = ask("provider [1]", "1").strip()
-    name = ""
-    if reply.isdigit() and 1 <= int(reply) <= len(rows):
-        name, base_url, known = rows[int(reply) - 1]
-    elif reply in labels:
-        index = labels.index(reply)
+    # Arrow-key menu when interactive; text fallback otherwise.
+    from hunter.cli.menu import interactive_menu
+
+    chosen = interactive_menu(
+        console, labels, prompt_text="Select a provider:", default_index=0,
+        footer_text="↑↓ navigate · Enter select · Esc back", ask=ask, ask_prompt="provider [1]",
+    )
+    if chosen is None:
+        err.print("[dim]provider selection cancelled[/dim]", markup=False, highlight=False)
+        return 0
+    name = chosen
+    if name in labels:
+        index = labels.index(name)
         name, base_url, known = rows[index]
     else:
         err.print(
-            f"[hunter.error]unknown provider:[/hunter.error] {reply!r} — pick one of: "
+            f"[hunter.error]unknown provider:[/hunter.error] {name!r} — pick one of: "
             f"{', '.join(known_provider_names())}"
         )
         return 2
