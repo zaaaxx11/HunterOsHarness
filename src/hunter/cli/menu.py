@@ -35,10 +35,13 @@ class MenuUnavailable(RuntimeError):
 
 
 def is_interactive() -> bool:
-    """True when stdin is a terminal (TTY) so arrow-key menus can render."""
+    """True when stdin is a terminal (TTY) and termios is available."""
     try:
-        return __import__("sys").stdin.isatty()
-    except Exception:  # noqa: BLE001
+        return (
+            __import__("sys").stdin.isatty()
+            and __import__("termios") is not None
+        )
+    except Exception:
         return False
 
 
