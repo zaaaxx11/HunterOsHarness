@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/zaaaxx11/HunterOsHarness/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zaaaxx11/HunterOsHarness/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="version" src="https://img.shields.io/badge/version-0.11.0-16b8b0">
-  <img alt="python" src="https://img.shields.io/badge/python-3.10%2B-16b8b0">
+  <img alt="python" src="https://img.shields.io/badge/python-3.11%2B-16b8b0">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-16b8b0">
   <img alt="offline core" src="https://img.shields.io/badge/deterministic%20core-offline-16b8b0">
 </p>
@@ -110,6 +110,11 @@ hunter chat                        # governed audit on hunt intent
 hunter hunt http://127.0.0.1:8941/ # one-shot governed hunt
 ```
 
+Any OpenAI-compatible provider works (customin, devora, vllm, etc). The
+harness auto-handles `reasoning_content` fallback (content=null providers)
+and sets a browser-like `User-Agent` to bypass Cloudflare bot detection.
+Timeout defaults to 900s for slow cold-start providers.
+
 Non-localhost targets require an authorized scope manifest:
 
 ```bash
@@ -207,6 +212,17 @@ directory, several targets, or a free-form description; the harness recognizes
 the target kind (LLM-assisted), builds a scope manifest, and keeps the daemon
 queue fed so hunting never idles. Every finding spawns follow-up hunts until
 the `--time` budget is spent.
+
+**Multi-target + deep dive:** `hunt hunt <target1> <target2> ...` fans out
+sequentially with shared state. The `--scope` manifest is authoritative for
+EVERY target (including `allow_subdomains` and `exclude_hosts`). The RAG loop
+runs until the wall-time deadline — no premature stop, no idle-spin. Each
+cycle calls the LLM; deep dive means more chances for probabilistic findings.
+
+**Deterministic recon before agent:** Before the LLM sees the target, a
+scope-gated BFS crawl (`run_recon`) collects the real same-origin surface
+(links, forms). The observed URLs are handed to the model as hard facts — it
+may test them, never fabricate unseen routes.
 
 ```mermaid
 flowchart TB
@@ -387,15 +403,21 @@ Exit codes are stable: `0` clean, `1` error, `2` findings, `3` refused/usage.
 
 ## Architecture
 
-1. **Kernel (L0)** — append-only, hash-chained event ledger + claim gate.
-   Findings without bound evidence are structurally impossible to insert.
-2. **Phase pipeline (L1)** — `score → recon → classify → hunting → verify →
-   report → retro`; every gate reads the ledger, nothing else.
-3. **Engines** — pluggable brains behind `EngineDriver`: deterministic probes
-   (offline, 12 checks) and the governed LLM agent. The brain changes; the
-   evidence contract does not.
-4. **Scope gate** — fail-closed, structural, enforced in the HTTP client before
-   the socket opens.
+- **Kernel (L0)** — append-only, hash-chained event ledger + claim gate.
+  Findings without bound evidence are structurally impossible to insert.
+  `poc_path` is an append-only protected column set at INSERT time only.
+- **Phase pipeline (L1)** — `score → recon → classify → hunting → verify →
+  report → retro`; every gate reads the ledger, nothing else. The verify
+  phase runs `debunk_pass` for every CANDIDATE finding — a deterministic
+  replay that promotes to VERIFIED or rules out with evidence.
+- **Engines** — pluggable brains behind `EngineDriver`: deterministic probes
+  (offline, 14 checks) and the governed LLM agent. The brain changes; the
+  evidence contract does not. `LLMEngine` runs `run_recon` (scope-gated BFS
+  crawl) before the agent — the model sees only observed URLs, never invents.
+- **Scope gate** — fail-closed, structural, enforced in the HTTP client before
+  the socket opens. SSRF guard blocks DNS rebinding while allowing explicit
+  localhost literals. The `_unglue_scheme` repair handles glued-scheme URLs
+  from `urljoin`.
 
 ```text
 src/hunter/
@@ -421,6 +443,14 @@ Deeper invariants and the L1–L5 framing: [docs/ARCHITECTURE.md](docs/ARCHITECT
 - The gateway is default-deny with allowlists, HMAC-signed webhooks, anti-replay
   signatures, and turn leases.
 - No DoS, no credential bruteforce, no mass PII, no social engineering.
+- **Auto-PoC:** open-redirect and missing-headers findings get an auto-generated
+  PoC artifact at INSERT time (`poc_path` is append-only). `debunk_pass` replays
+  the claim with the actual attacker host from evidence — not a hard-coded string.
+- **Guardrail:** `http_request` failures never halt the hunt (a 404 is data, not a
+  malfunction). The identical-result halt threshold is raised to 8 to allow
+  legitimate verification replay.
+- **Idle-spin:** the `llm_activity` counter treats any round with >=1 tool call
+  as progress, so the loop never stops prematurely during deep dive.
 
 ## Updating
 
