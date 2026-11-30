@@ -56,6 +56,11 @@ def _state_path(state_dir: Path) -> Path:
 # lost update. Re-entrant so helper composition never self-deadlocks.
 STATE_LOCK = threading.RLock()
 
+#: Consecutive RAG cycles with no enqueued work and no new findings before the
+#: loop stops. Without this a hunt whose targets are fully scanned keeps
+#: spinning (dialing an empty queue) for the whole wall-time budget.
+_IDLE_SPIN_LIMIT = 5
+
 
 def load_rag_state(state_dir: Path) -> dict[str, Any]:
     path = _state_path(state_dir)
@@ -744,6 +749,21 @@ class RagLoop:
             if delta > 0:
                 line += f" (+{delta} new)"
             _rag_log(line)
+
+            # Idle-spin guard: if a cycle enqueues nothing AND produces no new
+            # findings, the hunt is spinning without work. After
+            # _IDLE_SPIN_LIMIT consecutive idle cycles, stop — the wall-time
+            # budget is not a reason to keep dialing an empty queue.
+            if not enqueued and delta == 0:
+                self._idle_cycles = getattr(self, "_idle_cycles", 0) + 1
+                if self._idle_cycles >= _IDLE_SPIN_LIMIT:
+                    _rag_log(
+                        f"[rag] idle-spin guard: {self._idle_cycles} consecutive "
+                        f"cycles with no work — stopping"
+                    )
+                    break
+            else:
+                self._idle_cycles = 0
 
             if self.config.once:
                 break
