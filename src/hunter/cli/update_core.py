@@ -76,6 +76,7 @@ __all__ = [
 ]
 
 GITHUB_RELEASES_URL = "https://api.github.com/repos/zaaaxx11/HunterOsHarness/releases/latest"
+GITHUB_TAGS_URL = "https://api.github.com/repos/zaaaxx11/HunterOsHarness/tags"
 PYPI_JSON_URL = "https://pypi.org/pypi/hunteros-harness/json"
 RAW_INSTALL_SH = "https://raw.githubusercontent.com/zaaaxx11/HunterOsHarness/main/install.sh"
 RAW_INSTALL_PS1 = "https://raw.githubusercontent.com/zaaaxx11/HunterOsHarness/main/install.ps1"
@@ -293,18 +294,33 @@ def _atomic_write_text(target: Path, text: str) -> None:
 
 
 def _fetch_latest(client_factory: Callable[[], Any] | None) -> tuple[str, str]:
-    """GitHub ``tag_name`` first, silent PyPI ``info.version`` fallback.
-    Returns ("", "") when both are unreachable/malformed. Never raises."""
+    """GitHub latest release tag_name, then PyPI version fallback.
+
+    When GitHub has releases the latest release tag is the canonical version.
+    But maintainers often push tags without releases (e.g. v0.16.0 exists as
+    a tag, the latest release is still v0.6.0).  In that case we look at the
+    tags list and pick the newest semver-like tag, so `hunter update` does
+    not tell operators they are up-to-date when they are 10 patches behind.
+    Returns ("", "") when all sources are unreachable/malformed. Never raises.
+    """
     factory = client_factory if client_factory is not None else (
         lambda: httpx.Client(timeout=CHECK_TIMEOUT)
     )
-    tag = _get_github_tag(factory)
-    if tag:
-        return tag, "github"
-    version = _get_pypi_version(factory)
-    if version:
-        return version, "pypi"
-    return "", ""
+    release_tag = _get_github_tag(factory)
+    tags_tag = _get_newest_github_tag(factory)
+
+    # Pick the maximum of the two (release may be stale; tags are always current).
+    best = (
+        tags_tag
+        if _newer(parse_version(tags_tag), parse_version(release_tag))
+        else release_tag or tags_tag or ""
+    )
+    source = "github" if best else ""
+    if not best:
+        version = _get_pypi_version(factory)
+        if version:
+            return version, "pypi"
+    return best, source
 
 
 def _get_github_tag(factory: Callable[[], Any]) -> str:
@@ -326,6 +342,47 @@ def _get_github_tag(factory: Callable[[], Any]) -> str:
     if not isinstance(payload, dict) or not isinstance(payload.get("tag_name"), str):
         return ""
     return _normalize_version(payload["tag_name"])
+
+
+def _get_newest_github_tag(factory: Callable[[], Any]) -> str:
+    """Newest semver-like tag from the GitHub tags API, or "" on any failure.
+
+    Unlike releases, tags are always available (even without a release).  This
+    catches the common case where maintainers push tags but forget to create a
+    GH release — ``_get_github_tag`` returns v0.6.0, this returns v0.16.0,
+    and the operator sees the real latest.
+    """
+    try:
+        client = factory()
+    except Exception:
+        return ""
+    try:
+        response = client.get(GITHUB_TAGS_URL, headers={"Accept": _GITHUB_ACCEPT})
+        if response.status_code != 200:
+            return ""
+        payload = response.json()
+    except Exception:
+        return ""
+    finally:
+        client.close()
+    if not isinstance(payload, list):
+        return ""
+    # Pick the newest semver-parseable tag.
+    best: tuple[int, ...] = ()
+    best_tag = ""
+    for entry in payload:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("name", "")
+        if not isinstance(name, str):
+            continue
+        parsed = parse_version(_normalize_version(name))
+        if parsed is None:
+            continue
+        if parsed > best:
+            best = parsed
+            best_tag = name
+    return _normalize_version(best_tag) if best_tag else ""
 
 
 def _get_pypi_version(factory: Callable[[], Any]) -> str:

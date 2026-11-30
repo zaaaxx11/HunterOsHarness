@@ -41,6 +41,7 @@ runner = CliRunner()
 
 # Normative endpoint constants (§3.1) — module constants must match these.
 GITHUB_RELEASES_URL = "https://api.github.com/repos/zaaaxx11/HunterOsHarness/releases/latest"
+GITHUB_TAGS_URL = "https://api.github.com/repos/zaaaxx11/HunterOsHarness/tags"
 PYPI_JSON_URL = "https://pypi.org/pypi/hunteros-harness/json"
 RAW_INSTALL_SH = "https://raw.githubusercontent.com/zaaaxx11/HunterOsHarness/main/install.sh"
 RAW_INSTALL_PS1 = "https://raw.githubusercontent.com/zaaaxx11/HunterOsHarness/main/install.ps1"
@@ -130,8 +131,9 @@ def test_github_release_happy_path_writes_cache(tmp_path):
         now_fn=lambda: T0,
         client_factory=_mock_client(handler),
     )
-    assert len(seen) == 1
+    assert len(seen) == 2
     assert str(seen[0].url) == GITHUB_RELEASES_URL
+    assert str(seen[1].url) == GITHUB_TAGS_URL
     assert seen[0].headers.get("accept") == "application/vnd.github+json"
     assert result.latest == "0.4.0"
     assert result.current == "0.3.1"
@@ -159,7 +161,7 @@ def test_github_403_falls_back_to_pypi(tmp_path):
         now_fn=lambda: T0,
         client_factory=_mock_client(handler),
     )
-    assert [str(r.url) for r in seen] == [GITHUB_RELEASES_URL, PYPI_JSON_URL]
+    assert [str(r.url) for r in seen] == [GITHUB_RELEASES_URL, GITHUB_TAGS_URL, PYPI_JSON_URL]
     assert result.source == "pypi"
     assert result.latest == "0.4.0"
     assert result.update_available is True
@@ -280,7 +282,7 @@ def test_stale_cache_and_force_refetch(tmp_path):
         client_factory=_mock_client(_github_ok(seen)),
     )
     assert first.source == "github"
-    assert len(seen) == 1
+    assert len(seen) == 2  # releases + tags
 
     second = update_core.check_for_newer_version(
         current_version="0.3.1",
@@ -289,7 +291,7 @@ def test_stale_cache_and_force_refetch(tmp_path):
         client_factory=_mock_client(_github_ok(seen)),
     )
     assert second.source == "github"  # stale -> the network handler WAS called
-    assert len(seen) == 2
+    assert len(seen) == 4  # 2 from first + 2 more
     data = json.loads(_cache_path(tmp_path).read_text(encoding="utf-8"))
     assert data["checked_at"] == STALE  # rewritten with the new timestamp
 
@@ -302,7 +304,7 @@ def test_stale_cache_and_force_refetch(tmp_path):
         client_factory=_mock_client(_github_ok(seen)),
     )
     assert forced.source == "github"  # force bypasses the freshness window
-    assert len(seen) == 1
+    assert len(seen) == 2  # releases + tags
     data = json.loads(_cache_path(tmp_path).read_text(encoding="utf-8"))
     assert data["checked_at"] == STALE + 10.0
 
@@ -322,7 +324,7 @@ def test_corrupt_cache_ignored_and_rewritten(tmp_path):
         now_fn=lambda: T0,
         client_factory=_mock_client(_github_ok(seen)),
     )
-    assert len(seen) == 1  # the network path proceeded
+    assert len(seen) == 2  # releases + tags
     assert result.source == "github"
     assert result.latest == "0.4.0"
     data = json.loads(cache_path.read_text(encoding="utf-8"))
@@ -397,7 +399,7 @@ def test_force_bypasses_freshness_and_gates(tmp_path):
         now_fn=lambda: T0 + 10.0,
         client_factory=_mock_client(_github_ok(seen)),
     )
-    assert len(seen) == 2  # the mock handler recorded the request
+    assert len(seen) == 4  # releases + tags from first call, releases + tags again
     assert result.source == "github"
     assert result.update_available is True
 
