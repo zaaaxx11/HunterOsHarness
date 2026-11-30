@@ -155,6 +155,29 @@ def run_model_picker(
     if name == CUSTOM_NAME:
         known = None
 
+    # ---- key capture (mirror of init wizard: ask before probe+model pick) ----
+    # Skip when the key is already present in the environment (detected) — no
+    # need to prompt. Only capture when missing so `hunter model` is fully
+    # usable end-to-end (provider → key → model → write config).
+    _key_env = known.key_env if known is not None else ""
+    _have_key = bool((env.get(_key_env) or "").strip()) if _key_env else bool((env.get("CUSTOM_API_KEY") or "").strip())
+    if base_url and not _have_key:
+        from hunter.cli.init_wizard import _default_secret, _print_export_lines
+        from hunter.cli.wizard_steps import capture_key
+
+        _secret = secret if secret is not None else _default_secret()
+        notes_list: list[str] = []
+        capture_key(
+            console=console, ask=ask, secret=_secret, env=dict(env),
+            name=name, known=known, notes=notes_list,
+            base_url=base_url, export_lines=_print_export_lines,
+        )
+    elif base_url and _have_key:
+        console.print(
+            f"key: using ${_key_env or 'CUSTOM_API_KEY'} from the environment — nothing is stored on disk",
+            markup=False, highlight=False,
+        )
+
     # ---- advisory probe + model pick -----------------------------------------
     model = ""
     if base_url:
