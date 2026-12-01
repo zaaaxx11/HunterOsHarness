@@ -785,20 +785,41 @@ class HunterTui(App[None]):
                 event.input.value = ""
                 self._do_chat_turn(text)
 
+    def _chat_engine(self):
+        """One engine per app instance.
+
+        Rebuilding the ChatEngine on every turn (the previous behavior) threw
+        away per-session state — `/verbose`, `/model`, the armed audit — so
+        slash commands looked like no-ops. It also re-read the config and
+        re-constructed the provider on each line.
+        """
+        engine = getattr(self, "_chat_engine_cached", None)
+        if engine is None:
+            from hunter.chat.repl import ChatEngine
+
+            engine = ChatEngine(
+                state_dir=str(self._state_display()),
+                session_id="tui-chat",
+                options={"tui": True},
+            )
+            self._chat_engine_cached = engine
+        return engine
+
     @work(exclusive=True, group="chat", exit_on_error=False)
     async def _do_chat_turn(self, text: str) -> None:
         log = self.query_one("#chat-log", RichLog)
         log.write(Text(f"[bold]hunter>[/bold] {text}"))
         try:
-            from hunter.chat.repl import ChatEngine
-            engine = ChatEngine(
-                state_dir=str(self._state_display()),
-                session_id="tui-chat",
-            )
+            engine = self._chat_engine()
             output = await asyncio.to_thread(engine.handle_text, text)
-            reply = output.text if hasattr(output, "text") else str(output)
+            reply = getattr(output, "text", "") or ""
             if reply:
-                log.write(Text(reply))
+                for line in reply.splitlines():
+                    log.write(Text(line))
+            # /quit, /exit, /q set quit=True — honor it (previously ignored,
+            # so the reply printed and the app kept running).
+            if getattr(output, "quit", False):
+                self.exit()
         except Exception as exc:
             log.write(Text(f"└ Error: {type(exc).__name__}: {exc}", style="red"))
 

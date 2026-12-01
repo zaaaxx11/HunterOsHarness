@@ -858,6 +858,28 @@ def _key_from_keys_env(key_name: str) -> str:
 # ------------------------------------------------------------------- docs ----
 
 
+def schema_snapshot() -> dict[str, Any]:
+    """The accepted config shape, derived from the LOADER's own key tables.
+
+    This is the single source of truth for "what keys are valid" — the
+    migration diff (``hunter.cli.update_core.migration_notes``) and
+    ``example_schema()`` both read it. Deriving from ``_TIER_KEYS`` /
+    ``_AGENT_KEYS`` / ... instead of parsing the documentation example is
+    what stops the recurring "valid key flagged as not in the current
+    schema" warning class: the example YAML is prose and drifts, these
+    tuples are code and are what the loader actually enforces.
+    """
+    tier_keys = {key: None for key in _TIER_KEYS}
+    return {
+        "model_tiers": {tier: dict(tier_keys) for tier in TIERS},
+        "providers": {key: None for key in _PROVIDER_KEYS},
+        "fallback_providers": list(_FALLBACK_KEYS),
+        "budget": {key: None for key in _BUDGET_KEYS},
+        "agent": {key: None for key in _AGENT_KEYS},
+        "ui": {key: None for key in _UI_KEYS},
+    }
+
+
 def config_example_yaml() -> str:
     """A complete, commented, loadable example (docs + `hunter config example`)."""
     return """\

@@ -31,11 +31,9 @@ from pathlib import Path
 
 import httpx
 import pytest
-import yaml
 from typer.testing import CliRunner
 
 import hunter.cli.main as cli_main
-from hunter.llm.config import config_example_yaml
 
 runner = CliRunner()
 
@@ -702,22 +700,38 @@ def test_migration_notes_shapes():
         "config key 'model_tiers.bogus_extra' is not in the current schema — run 'hunter config example'"
     ]
 
+    # Absent optional sections are NORMAL, not drift — no noise. (The old
+    # behavior emitted "optional config section 'budget' is available" for
+    # every unset section, which spammed four lines on every healthy config.)
     missing_section = {key: value for key, value in matching.items() if key != "budget"}
-    assert update_core.migration_notes(missing_section, schema) == [
-        "optional config section 'budget' is available — see 'hunter config example'"
-    ]
+    assert update_core.migration_notes(missing_section, schema) == []
 
     assert update_core.migration_notes(copy.deepcopy(schema), schema) == []
 
 
 def test_example_schema_and_migration_notes_never_raise_capped():
-    """G2: example_schema() mirrors config_example_yaml(); garbage in -> [];
-    pathological inputs never raise and cap at 5 notes (§6)."""
+    """G2: example_schema() derives from the LOADER's key tables (not the
+    documentation YAML); garbage in -> []; pathological inputs never raise
+    and cap at 5 notes (§6)."""
     from hunter.cli import update_core
+    from hunter.llm.config import (
+        _AGENT_KEYS,
+        _BUDGET_KEYS,
+        _TIER_KEYS,
+        _UI_KEYS,
+    )
 
     schema = update_core.example_schema()
     assert isinstance(schema, dict) and schema
-    assert schema == yaml.safe_load(config_example_yaml())
+    # The schema is CODE-derived: every loader-accepted key must be present.
+    # Asserting schema == yaml.safe_load(example) was the bug — it forced the
+    # migration diff to mirror prose, so a valid key missing from the example
+    # got reported as "not in the current schema".
+    for tier_block in schema["model_tiers"].values():
+        assert set(tier_block) == set(_TIER_KEYS)
+    assert set(schema["agent"]) == set(_AGENT_KEYS)
+    assert set(schema["budget"]) == set(_BUDGET_KEYS)
+    assert set(schema["ui"]) == set(_UI_KEYS)
 
     for garbage in (None, "garbage", 42, [], [{"x": 1}]):
         assert update_core.migration_notes(garbage, schema) == []

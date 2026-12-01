@@ -660,15 +660,22 @@ def execute_plan(
 
 
 def example_schema() -> dict:
-    """The example config as a dict — the current-schema reference for the
-    migration diff. {} on ANY failure. Never raises."""
-    try:
-        from hunter.llm.config import config_example_yaml
+    """The current config schema — the reference for the migration diff.
 
-        loaded = yaml.safe_load(config_example_yaml())
+    Reads ``hunter.llm.config.schema_snapshot()``, which is derived from the
+    LOADER's key tables. Do NOT parse ``config_example_yaml()`` here: the
+    example is prose and drifts from the loader, which produced a recurring
+    class of false "key not in the current schema" warnings (a valid
+    ``model_tiers.timeout`` was flagged because the example only showed three
+    keys per tier). {} on ANY failure. Never raises.
+    """
+    try:
+        from hunter.llm.config import schema_snapshot
+
+        snapshot = schema_snapshot()
     except Exception:  # noqa: BLE001 — the schema is advisory, never load-bearing
         return {}
-    return loaded if isinstance(loaded, dict) else {}
+    return snapshot if isinstance(snapshot, dict) else {}
 
 
 def migration_notes(raw: dict | None, schema: dict | None = None) -> list[str]:
@@ -702,13 +709,11 @@ def _migration_notes_impl(raw: dict | None, schema: dict | None) -> list[str]:
             continue
         if isinstance(block, dict) and isinstance(schema[key], dict):
             _diff_block(key, block, schema[key], notes)
-    for key, block in schema.items():
-        if len(notes) >= 5:
-            break
-        if key not in raw and isinstance(block, dict):
-            notes.append(
-                f"optional config section '{key}' is available — see 'hunter config example'"
-            )
+    # NOTE: deliberately no "optional section X is available" notes. Absent
+    # optional sections are the NORMAL state (a config only carries what the
+    # operator set), so reporting them turned every `hunter update` into four
+    # lines of noise on a perfectly healthy config. Only real drift is
+    # reported: keys the loader would reject.
     return notes
 
 

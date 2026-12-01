@@ -10,7 +10,6 @@ is a chat turn.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from pathlib import Path
 from typing import Any
 
@@ -63,25 +62,39 @@ class ChatPane(Vertical, can_focus=True):
         yield Footer()
 
     def on_mount(self) -> None:
-        self._init_engine()
         log = self.query_one("#chat-log", RichLog)
-        log.write(
-            Text(
-                "HunterOs Chat — /help commands · /quit exit · ↑↓ history",
-                style="dim italic",
+        try:
+            self._init_engine()
+        except Exception as exc:  # noqa: BLE001 — surface it, never hide it
+            log.write(
+                Text(
+                    f"Chat engine failed to start: {type(exc).__name__}: {exc}",
+                    style="bold red",
+                )
             )
-        )
+        else:
+            log.write(
+                Text(
+                    "HunterOs Chat — /help commands · /quit exit · ↑↓ history",
+                    style="dim italic",
+                )
+            )
         self.query_one("#chat-input", Input).focus()
 
     def _init_engine(self) -> None:
-        with contextlib.suppress(Exception):
-            from hunter.chat.repl import ChatEngine
+        """Build the shared ChatEngine.
 
-            self._engine = ChatEngine(
-                state_dir=self._state_dir,
-                session=self._session_name,
-                provider_name=self._provider_name or "",
-            )
+        NOTE: do NOT swallow constructor errors. A silent ``suppress(Exception)``
+        here previously hid a TypeError (wrong kwargs) so every chat line died
+        with "engine not available" while the pane looked healthy.
+        """
+        from hunter.chat.repl import ChatEngine
+
+        self._engine = ChatEngine(
+            session_id=None,
+            state_dir=self._state_dir,
+            options={"tui": True},
+        )
 
     async def on_input_submitted(self, event: Input.Submitted) -> None:
         text = event.value.strip()
@@ -92,7 +105,8 @@ class ChatPane(Vertical, can_focus=True):
         self._history_pos = len(self._history)
         log = self.query_one("#chat-log", RichLog)
         log.write(Text(f"│ {text}", style="bold"))
-        await self._do_turn(text, log)
+        # @work turns _do_turn into a Worker (non-awaitable); fire-and-forget.
+        self._do_turn(text, log)
 
     @work(exclusive=True, group="chat", exit_on_error=False)
     async def _do_turn(self, text: str, log: RichLog) -> None:
