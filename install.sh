@@ -222,8 +222,11 @@ if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/pyproject.toml" ]; then
     "$VENV_PYTHON" -m pip install -e "$SCRIPT_DIR" --disable-pip-version-check \
         || fail "Editable install failed - see the pip output above."
 else
-    step "Installing hunteros-harness from GitHub ($REPO_URL)"
-    if ! "$VENV_PYTHON" -m pip install "git+$REPO_URL" --disable-pip-version-check; then
+    # GitHub tarball — no git clone needed. `git+` fails on Windows where
+    # `git clone --filter=blob:none` is unsupported by older git/proxies.
+    TARBALL_URL="${REPO_URL%.git}/archive/refs/heads/main.tar.gz"
+    step "Installing hunteros-harness from GitHub ($TARBALL_URL)"
+    if ! "$VENV_PYTHON" -m pip install "$TARBALL_URL" --disable-pip-version-check; then
         step "GitHub install failed - falling back to PyPI"
         "$VENV_PYTHON" -m pip install hunteros-harness --disable-pip-version-check \
             || fail "All install sources failed. Check the repo URL and your network, then re-run."

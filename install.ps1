@@ -232,8 +232,11 @@ if ($localCheckout) {
     & $venvPython -m pip install -e "$scriptDir" --disable-pip-version-check
     if ($LASTEXITCODE -ne 0) { Write-Fail "Editable install failed - see the pip output above." }
 } else {
-    Write-Step "Installing hunteros-harness from GitHub ($RepoUrl)"
-    & $venvPython -m pip install "git+$RepoUrl" --disable-pip-version-check
+    # GitHub tarball — no git clone needed. `git+` fails on Windows where
+    # `git clone --filter=blob:none` is unsupported by older git/proxies.
+    $tarballUrl = ($RepoUrl -replace '\.git$','') + '/archive/refs/heads/main.tar.gz'
+    Write-Step "Installing hunteros-harness from GitHub ($tarballUrl)"
+    & $venvPython -m pip install "$tarballUrl" --disable-pip-version-check
     if ($LASTEXITCODE -ne 0) {
         Write-Step "GitHub install failed - falling back to PyPI"
         & $venvPython -m pip install hunteros-harness --disable-pip-version-check
