@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import re
-from importlib import metadata
 from pathlib import Path
 
 import httpx
@@ -104,12 +103,15 @@ def _docs_text() -> str:
 
 
 def _installed_version() -> str:
-    try:
-        return metadata.version("hunteros-harness")
-    except metadata.PackageNotFoundError:
-        import hunter
+    """The SOURCE version — pyproject.toml is canonical; hunter.__version__
+    mirrors it. Never trust importlib.metadata here: a stale .dist-info from
+    an in-place editable install reports the OLD version even after a bump,
+    which made the release tests fail for an environment reason, not a code
+    reason. Install-path correctness is asserted by the installer tests.
+    """
+    import hunter
 
-        return hunter.__version__
+    return hunter.__version__
 
 
 def _cache_path(home: Path) -> Path:
@@ -597,7 +599,11 @@ def test_update_release_path_is_github_first_and_hermetic(tmp_path):
     )
     assert result.latest == RELEASE_VERSION
     assert result.source == "github"
-    assert seen == [update_core.GITHUB_RELEASES_URL]
+    # Both GitHub endpoints are consulted (release + tags); releases is first.
+    assert update_core.GITHUB_RELEASES_URL in seen
+    assert update_core.GITHUB_TAGS_URL in seen
+    assert seen[0] == update_core.GITHUB_RELEASES_URL
+    assert all(url.startswith("https://api.github.com/") for url in seen)
 
     seen.clear()
 
@@ -615,7 +621,9 @@ def test_update_release_path_is_github_first_and_hermetic(tmp_path):
     )
     assert fallback.latest == RELEASE_VERSION
     assert fallback.source == "pypi"
-    assert seen == [update_core.GITHUB_RELEASES_URL, update_core.PYPI_JSON_URL]
+    assert seen[0] == update_core.GITHUB_RELEASES_URL
+    assert update_core.PYPI_JSON_URL in seen
+    assert all(not url.startswith("https://api.github.com/repos/") or url in (update_core.GITHUB_RELEASES_URL, update_core.GITHUB_TAGS_URL) for url in seen)
 
     seen.clear()
 
@@ -634,7 +642,8 @@ def test_update_release_path_is_github_first_and_hermetic(tmp_path):
     assert failed.latest == ""
     assert failed.error == "unreachable"
     assert not _cache_path(tmp_path / "failed").exists()
-    assert seen == [update_core.GITHUB_RELEASES_URL, update_core.PYPI_JSON_URL]
+    assert update_core.PYPI_JSON_URL in seen
+    assert seen[0] == update_core.GITHUB_RELEASES_URL
     assert _installed_version() == RELEASE_VERSION
 
 

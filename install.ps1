@@ -7,8 +7,8 @@
     harness into it:
       1. If this script lives inside a checkout (pyproject.toml next to it),
          installs that checkout editable: pip install -e <checkout>.
-      2. Otherwise tries PyPI: pip install hunteros-harness.
-      3. Otherwise falls back to pip install git+<RepoUrl>.
+      2. Otherwise installs the GitHub main-branch tarball (no git needed).
+      3. Falls back to PyPI only if the tarball fails.
 
     Then it registers `hunter` + `hunt` shims in %USERPROFILE%\.hunteros\bin,
     adds that directory to your PowerShell profile's PATH (a tagged,

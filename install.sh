@@ -4,8 +4,8 @@
 # Creates a dedicated virtualenv at ~/.hunteros/venv and installs the harness:
 #   1. If this script lives inside a checkout (pyproject.toml next to it),
 #      installs that checkout editable:  pip install -e <checkout>
-#   2. Otherwise tries PyPI:           pip install hunteros-harness
-#   3. Otherwise falls back to:        pip install git+<REPO_URL>
+#   2. Otherwise installs the GitHub main-branch tarball (no git needed).
+#   3. Falls back to PyPI only if the tarball fails.
 #
 # Then it registers `hunter` + `hunt` shims in ~/.hunteros/bin, adds that
 # directory to your shell rc's PATH (a tagged, idempotent block), and - on an
