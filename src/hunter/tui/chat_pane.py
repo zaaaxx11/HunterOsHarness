@@ -10,6 +10,7 @@ is a chat turn.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from pathlib import Path
 from typing import Any
 
@@ -81,6 +82,14 @@ class ChatPane(Vertical, can_focus=True):
             )
         self.query_one("#chat-input", Input).focus()
 
+    def on_unmount(self) -> None:
+        """Close the engine on exit so an armed audit is finished (RUN_ENDED
+        written), pending notes are flushed, and ChatStore is closed."""
+        engine = getattr(self, "_engine", None)
+        if engine is not None:
+            with contextlib.suppress(Exception):  # best-effort, exit comes first
+                engine.close()
+
     def _init_engine(self) -> None:
         """Build the shared ChatEngine.
 
@@ -126,15 +135,6 @@ class ChatPane(Vertical, can_focus=True):
             if getattr(output, "quit", False):
                 self.app.exit()
                 return
-            if isinstance(output, dict):
-                for line in output.get("lines", []) or []:
-                    log.write(Text(line))
-                reply2 = output.get("reply") or ""
-                if reply2:
-                    log.write(Text(reply2))
-                if output.get("quit"):
-                    self.app.exit()
-                    return
         except Exception as exc:
             log.write(Text(f"└ Error: {type(exc).__name__}: {exc}", style="red"))
 

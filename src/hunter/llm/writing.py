@@ -239,6 +239,12 @@ def render_config(data: Mapping[str, Any] | None) -> str:
     lines.append("")
 
     # --- fallback_providers -------------------------------------------------
+    # Render every loader-accepted fallback key (_FALLBACK_KEYS). A prior
+    # truthiness-gated loop dropped base_url/key_env when they were present but
+    # falsy-adjacent (e.g. an empty string to clear an inherited value). Emit
+    # all keys so write -> load -> rewrite is a fixpoint.
+    from hunter.llm.config import _FALLBACK_KEYS
+
     if fallback:
         lines.append("# Tried in order when the primary provider fails with auth/billing/404-class")
         lines.append("fallback_providers:")
@@ -246,13 +252,17 @@ def render_config(data: Mapping[str, Any] | None) -> str:
             if not isinstance(entry, Mapping):
                 lines.append(f"  - {_scalar(entry)}")
                 continue
-            first = True
-            for key in ("provider", "model", "base_url", "key_env"):
-                if entry.get(key):
-                    bullet = "  - " if first else "    "
+            bullet = "  - "
+            for key in _FALLBACK_KEYS:
+                if key in entry:
                     lines.append(f"{bullet}{key}: {_scalar(entry[key])}")
-                    first = False
-            if first:  # empty entry — keep the list valid
+                    bullet = "    "
+            # Forward-compat: any other key the loader didn't list.
+            for key in entry:
+                if key not in _FALLBACK_KEYS:
+                    lines.append(f"{bullet}{_yaml_key(key, 'fallback_providers')}: {_scalar(entry[key])}")
+                    bullet = "    "
+            if bullet == "  - ":
                 lines.append("  - {}")
     else:
         lines.append("# Tried in order when the primary provider fails with auth/billing/404-class")
@@ -280,30 +290,54 @@ def render_config(data: Mapping[str, Any] | None) -> str:
     lines.append("")
 
     # --- agent --------------------------------------------------------------
-    # M11 fix: EVERY agent key renders (browser_cloak used to be silently
-    # dropped on rewrite — a latent data-loss bug), plus the M11 scope keys.
+    # Every loader-accepted agent key renders (single source of truth = the
+    # loader's _AGENT_KEYS tuple). A prior per-key implementation emitted
+    # `scope_confirm` only when truthy, so an explicit `scope_confirm: false`
+    # was silently lost on every rewrite — a data-loss bug. Emit all keys with
+    # their loader-default so write -> load -> rewrite is a fixpoint.
+    from hunter.llm.config import _AGENT_KEYS
+
     lines.append("agent:")
     lines.append(f"  tier: {_scalar(agent.get('tier', 'orchestrator'))}"
                  "           # orchestrator | hunter | verifier | utility (model role)")
-    lines.append(f"  api_max_retries: {_scalar(agent.get('api_max_retries', 3))}"
-                 "           # attempts per provider before failing over")
-    lines.append(f"  browser: {_scalar(agent.get('browser', False))}")
-    # agent.wire selects the provider backend (native | litellm). Dropping it
-    # on rewrite silently flipped every config back to the native wire.
-    lines.append(
-        f"  wire: {_scalar(agent.get('wire', 'native'))}"
-        "                # native | litellm (provider backend)"
-    )
-    if "browser_cloak" in agent:
-        lines.append(f"  browser_cloak: {_scalar(agent.get('browser_cloak', True))}")
-    if agent.get("scope_confirm"):
-        lines.append(f"  scope_confirm: {_scalar(agent.get('scope_confirm', False))}"
-                     "      # true restores refuse-without---yes for hunt start")
-    scopes = agent.get("approved_scopes")
-    if isinstance(scopes, list) and scopes:
-        lines.append("  approved_scopes:              # audit trail of auto-authorized minimal scopes")
-        for entry in scopes:
-            lines.extend(_render_scope_entry(entry))
+    for key in _AGENT_KEYS:
+        if key == "tier":
+            continue  # already emitted above
+        value = agent.get(key)
+        if key == "api_max_retries":
+            rendered = _scalar(value if value is not None else 3)
+            lines.append(f"  api_max_retries: {rendered}"
+                         "           # attempts per provider before failing over")
+        elif key == "browser":
+            lines.append(f"  browser: {_scalar(value if value is not None else False)}")
+        elif key == "browser_cloak":
+            lines.append(f"  browser_cloak: {_scalar(value if value is not None else True)}")
+        elif key == "wire":
+            lines.append(
+                f"  wire: {_scalar(value if value is not None else 'native')}"
+                "                # native | litellm (provider backend)"
+            )
+        elif key == "scope_confirm":
+            lines.append(
+                f"  scope_confirm: {_scalar(value if value is not None else False)}"
+                "      # true restores refuse-without---yes for hunt start"
+            )
+        elif key == "approved_scopes":
+            scopes = value if isinstance(value, list) else None
+            if scopes:
+                lines.append(
+                    "  approved_scopes:              "
+                    "# audit trail of auto-authorized minimal scopes"
+                )
+                for entry in scopes:
+                    lines.extend(_render_scope_entry(entry))
+        else:
+            lines.append(f"  {key}: {_scalar(value if value is not None else '')}")
+    # Preserve any agent key the loader does not know about (forward-compat),
+    # never dropping user data on a rewrite.
+    for key in agent:
+        if key not in _AGENT_KEYS:
+            lines.append(f"  {_yaml_key(key, 'agent')}: {_scalar(agent[key])}")
 
     # --- ui -------------------------------------------------------------------
     # R2-C skins: ui.skin must survive every rewrite (it used to be silently
