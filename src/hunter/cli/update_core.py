@@ -703,6 +703,7 @@ def _migration_notes_impl(raw: dict | None, schema: dict | None) -> list[str]:
     if not isinstance(schema, dict) or not schema:
         return []
     notes: list[str] = []
+    legacy = _legacy_tier_names()
     for key, block in raw.items():
         if len(notes) >= 5:
             return notes
@@ -710,6 +711,13 @@ def _migration_notes_impl(raw: dict | None, schema: dict | None) -> list[str]:
             notes.append(
                 f"config key '{key}' is not in the current schema — run 'hunter config example'"
             )
+            continue
+        # A name-map section (providers) has user-chosen keys: the loader
+        # accepts any name, so there is nothing to diff here.
+        if key in _NAME_MAP_SECTIONS:
+            continue
+        if key == "model_tiers" and isinstance(block, dict):
+            _diff_tiers(block, schema.get("model_tiers") or {}, notes, legacy)
             continue
         if isinstance(block, dict) and isinstance(schema[key], dict):
             _diff_block(key, block, schema[key], notes)
@@ -721,20 +729,87 @@ def _migration_notes_impl(raw: dict | None, schema: dict | None) -> list[str]:
     return notes
 
 
-def _diff_block(top_key: str, raw_block: dict, schema_block: dict, notes: list[str]) -> None:
-    """Subkeys of the user's block absent from the schema block — matched dict
-    subkeys are walked deeper, but every unknown leaf is reported under its
-    top-level section ('<top>.<leaf>')."""
+#: Sections whose keys are USER-CHOSEN NAMES, not schema keys. A config may
+#: define any number of providers (`providers.mygateway`) or tiers — the names
+#: are data, so diffing them against the schema is meaningless and produced
+#: false "not in the current schema" warnings for every custom provider.
+_NAME_MAP_SECTIONS = frozenset({"providers"})
+
+
+def _diff_tiers(
+    raw_tiers: dict,
+    schema_tiers: dict,
+    notes: list[str],
+    legacy: dict[str, str],
+) -> None:
+    """Diff the ``model_tiers`` map, honouring the loader's legacy aliases.
+
+    Tier names are a FIXED vocabulary, so an unknown one is real drift — but
+    ``planner``/``exploit``/``verify`` are legacy names the loader still
+    accepts and rewrites, so they are a rename note, never "not in schema".
+    """
+    for name, block in raw_tiers.items():
+        if len(notes) >= 5:
+            return
+        canonical = legacy.get(name)
+        if canonical is not None:
+            notes.append(
+                f"model_tiers.{name} is a legacy tier name for '{canonical}' — "
+                "it loads today and is rewritten on your next config write"
+            )
+            continue
+        if name not in schema_tiers:
+            notes.append(
+                f"config key 'model_tiers.{name}' is not in the current schema — "
+                "run 'hunter config example'"
+            )
+            continue
+        if isinstance(block, dict) and isinstance(schema_tiers[name], dict):
+            _diff_block(
+                "model_tiers", block, schema_tiers[name], notes, path=f"model_tiers.{name}"
+            )
+
+
+def _diff_block(
+    top_key: str,
+    raw_block: dict,
+    schema_block: dict,
+    notes: list[str],
+    path: str = "",
+) -> None:
+    """Subkeys of the user's block absent from the schema block.
+
+    ``path`` accumulates the full dotted location so a nested problem is
+    reported as ``model_tiers.hunter.bogus`` (the old code flattened it to
+    ``model_tiers.bogus``, which pointed the operator at the wrong place).
+    """
+    here = path or top_key
     for sub, value in raw_block.items():
         if len(notes) >= 5:
             return
         if sub not in schema_block:
             notes.append(
-                f"config key '{top_key}.{sub}' is not in the current schema — "
+                f"config key '{here}.{sub}' is not in the current schema — "
                 "run 'hunter config example'"
             )
-        elif isinstance(value, dict) and isinstance(schema_block[sub], dict):
-            _diff_block(top_key, value, schema_block[sub], notes)
+            continue
+        if isinstance(value, dict) and isinstance(schema_block[sub], dict):
+            _diff_block(top_key, value, schema_block[sub], notes, path=f"{here}.{sub}")
+
+
+def _legacy_tier_names() -> dict[str, str]:
+    """The loader's legacy-tier alias table (single source of truth).
+
+    Imported lazily and defensively: the migration diff must never raise, and
+    an older/partial install without ``hunter.llm.base`` still gets a useful
+    (if alias-blind) diff.
+    """
+    try:
+        from hunter.llm.base import LEGACY_TIERS, normalize_tier
+
+        return {name: normalize_tier(name) for name in LEGACY_TIERS}
+    except Exception:  # noqa: BLE001 — advisory only
+        return {}
 
 
 # -------------------------------------------------------------- run_update --

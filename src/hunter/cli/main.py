@@ -1148,6 +1148,7 @@ def loop(
                 console,
                 f"API key for provider '{_primary_prov}' not found — paste it now "
                 f"(saved to ~/.hunter/keys.env)",
+                password=True,  # never echo a credential to screen/scrollback
             ).strip()
             if _key:
                 from hunter.llm.keys import keys_env_path, write_keys_env

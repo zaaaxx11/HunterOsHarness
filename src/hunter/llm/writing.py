@@ -271,6 +271,12 @@ def render_config(data: Mapping[str, Any] | None) -> str:
     lines.append(
         f"  wall_seconds: {_scalar(budget.get('wall_seconds', 1800))}           # wall clock"
     )
+    # min_wall_seconds is the F3 minimum-time floor. It used to be dropped on
+    # every rewrite (silent data loss — the floor silently reset to 0).
+    lines.append(
+        f"  min_wall_seconds: {_scalar(budget.get('min_wall_seconds', 0))}"
+        "        # minimum-time floor: keep hunting until this much wall time elapsed"
+    )
     lines.append("")
 
     # --- agent --------------------------------------------------------------
@@ -282,6 +288,12 @@ def render_config(data: Mapping[str, Any] | None) -> str:
     lines.append(f"  api_max_retries: {_scalar(agent.get('api_max_retries', 3))}"
                  "           # attempts per provider before failing over")
     lines.append(f"  browser: {_scalar(agent.get('browser', False))}")
+    # agent.wire selects the provider backend (native | litellm). Dropping it
+    # on rewrite silently flipped every config back to the native wire.
+    lines.append(
+        f"  wire: {_scalar(agent.get('wire', 'native'))}"
+        "                # native | litellm (provider backend)"
+    )
     if "browser_cloak" in agent:
         lines.append(f"  browser_cloak: {_scalar(agent.get('browser_cloak', True))}")
     if agent.get("scope_confirm"):

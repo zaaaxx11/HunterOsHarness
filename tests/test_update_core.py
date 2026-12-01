@@ -696,8 +696,11 @@ def test_migration_notes_shapes():
 
     unknown_sub = copy.deepcopy(matching)
     unknown_sub["model_tiers"]["orchestrator"]["bogus_extra"] = 1
+    # Full dotted path: the old flattening ("model_tiers.bogus_extra") pointed
+    # the operator at a key that does not exist in their file.
     assert update_core.migration_notes(unknown_sub, schema) == [
-        "config key 'model_tiers.bogus_extra' is not in the current schema — run 'hunter config example'"
+        "config key 'model_tiers.orchestrator.bogus_extra' is not in the current "
+        "schema — run 'hunter config example'"
     ]
 
     # Absent optional sections are NORMAL, not drift — no noise. (The old
