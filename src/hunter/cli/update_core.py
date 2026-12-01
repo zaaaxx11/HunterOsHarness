@@ -176,14 +176,18 @@ def _auto_check_allowed(environ: Mapping[str, str] | None = None) -> bool:
 
 
 def _current_version() -> str:
-    """Installed version, with the same fallback as cli.main._version —
-    duplicated 3 lines to avoid a main<->update_core import cycle."""
-    try:
-        return metadata.version("hunteros-harness")
-    except metadata.PackageNotFoundError:
-        from hunter import __version__
+    """The RUNNING source version.
 
-        return __version__
+    Always ``hunter.__version__`` (which mirrors pyproject.toml) — never
+    importlib.metadata. A stale ``hunteros_harness-*.dist-info`` left behind by
+    an older editable install reports the OLD version forever, which made
+    ``hunter update`` claim "0.11.0 → 0.16.0" on a machine already running
+    0.16.0, and made the update check think an update was still pending.
+    Metadata is an install artifact; the source version is the release claim.
+    """
+    from hunter import __version__
+
+    return __version__
 
 
 # ----------------------------------------------------------------- the check --

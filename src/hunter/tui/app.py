@@ -13,7 +13,7 @@ import asyncio
 import contextlib
 import json
 import time
-from importlib import metadata, util
+from importlib import util
 from pathlib import Path
 from typing import Any
 
@@ -182,10 +182,10 @@ def _fmt_ts(ts: float | None) -> str:
 
 
 def _package_version() -> str:
-    try:
-        return metadata.version("hunteros-harness")
-    except Exception:
-        return __version__
+    """Source version (mirrors pyproject.toml). Never importlib.metadata —
+    a stale dist-info from an older editable install reports the old version
+    and makes the TUI header lie about which release is running."""
+    return __version__
 
 
 def _module_available(name: str) -> bool:
