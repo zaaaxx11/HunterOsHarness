@@ -967,6 +967,10 @@ def run_repl(
         except KeyboardInterrupt:
             out = TurnOutput("[interrupted]", kind="interrupted")
             _print_output(console, out)
+            # A KeyboardInterrupt that escapes the engine (e.g. from
+            # _stream_turn) still counts as a cancelled turn: arm the
+            # two-stage contract so the next Ctrl-C exits.
+            armed = 1
         except Exception as exc:  # noqa: BLE001 — one bad turn must never kill the session
             out = TurnOutput(
                 f"[ERROR engine] unexpected {type(exc).__name__}: {str(exc)[:200]}\n"
@@ -974,6 +978,10 @@ def run_repl(
                 kind="error",
             )
             _print_output(console, out)
+            # Two-stage Ctrl-C contract: an error turn is still a "turn that
+            # ran", so the next Ctrl-C must exit — otherwise `armed` stays 0
+            # and the "(Ctrl-C again to exit)" promise silently breaks.
+            armed = 1
         if out.kind == "interrupted":
             armed = 1  # the next Ctrl-C in this prompt cycle exits
         if out.quit:
