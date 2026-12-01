@@ -603,7 +603,7 @@ def build_install_plan(
         return InstallPlan(method="pipx", argv=("pipx", "upgrade", "hunteros-harness"))
     return InstallPlan(
         method="pip",
-        argv=(sys.executable, "-m", "pip", "install", "--upgrade", "hunteros-harness"),
+        argv=(sys.executable, "-m", "pip", "install", "--upgrade", "git+https://github.com/zaaaxx11/HunterOsHarness.git"),
     )
 
 

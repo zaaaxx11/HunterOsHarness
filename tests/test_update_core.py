@@ -666,7 +666,7 @@ def test_build_install_plan_table(monkeypatch):
     assert pipx.fetch_url == ""
 
     pip = update_core.build_install_plan("pip", is_windows=False)
-    assert pip.argv == (sys.executable, "-m", "pip", "install", "--upgrade", "hunteros-harness")
+    assert pip.argv == (sys.executable, "-m", "pip", "install", "--upgrade", "git+https://github.com/zaaaxx11/HunterOsHarness.git")
     assert pip.fetch_url == ""
 
     unknown = update_core.build_install_plan("docker", is_windows=False)

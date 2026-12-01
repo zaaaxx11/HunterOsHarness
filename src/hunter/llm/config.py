@@ -916,6 +916,8 @@ budget:                        # per-run governor (RunBudget)
 agent:
   tier: orchestrator           # orchestrator | hunter | verifier | utility (model role)
   api_max_retries: 3           # attempts per provider before failing over
+  browser: false               # enable web automation (optional [browser] extra)
+  browser_cloak: true          # mask webdriver fingerprints (recommended)
 
 ui:                            # TUI surface (R2-C skins-as-data)
   skin: teal                   # teal | midnight | amber (persisted by the skin picker)
