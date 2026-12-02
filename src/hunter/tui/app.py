@@ -50,6 +50,7 @@ from hunter.kernel.ledger import Ledger
 from hunter.palette import PALETTE, rich_style
 from hunter.palette import SKINS as _SKINS_REGISTRY
 from hunter.phases import current_phase
+from hunter.tui.chat_pane import ChatPane
 from hunter.tui.css import build_css
 from hunter.tui.hunt_form import HuntForm
 
@@ -461,11 +462,7 @@ class HunterTui(App[None]):
                 )
                 yield Static("Press 1 or 2, or use the tabs below.", id="home-hint")
             with TabPane("Chat", id="tab-chat"):
-                yield Static("H U N T E R O S  ·  C H A T", id="chat-header", classes="section-header")
-                yield Input(id="chat-input", placeholder="Chat with HunterOs…  ( /help for commands )")
-                yield RichLog(
-                    id="chat-log", markup=True, highlight=True, wrap=True, max_lines=5000
-                )
+                yield ChatPane(id="chat-pane", state_dir=self._state_display())
             with TabPane("Hunt", id="tab-hunt"):
                 yield Static(
                     "H U N T E R O S  ·  H U N T  C O N F I G",
@@ -779,49 +776,6 @@ class HunterTui(App[None]):
             if text:
                 self.notify(f"steer sent: {text}", title="Steer", timeout=5)
                 event.input.value = ""
-        elif event.input.id == "chat-input":
-            text = event.value.strip()
-            if text:
-                event.input.value = ""
-                self._do_chat_turn(text)
-
-    def _chat_engine(self):
-        """One engine per app instance.
-
-        Rebuilding the ChatEngine on every turn (the previous behavior) threw
-        away per-session state — `/verbose`, `/model`, the armed audit — so
-        slash commands looked like no-ops. It also re-read the config and
-        re-constructed the provider on each line.
-        """
-        engine = getattr(self, "_chat_engine_cached", None)
-        if engine is None:
-            from hunter.chat.repl import ChatEngine
-
-            engine = ChatEngine(
-                state_dir=str(self._state_display()),
-                session_id="tui-chat",
-                options={"tui": True},
-            )
-            self._chat_engine_cached = engine
-        return engine
-
-    @work(exclusive=True, group="chat", exit_on_error=False)
-    async def _do_chat_turn(self, text: str) -> None:
-        log = self.query_one("#chat-log", RichLog)
-        log.write(Text(f"[bold]hunter>[/bold] {text}"))
-        try:
-            engine = self._chat_engine()
-            output = await asyncio.to_thread(engine.handle_text, text)
-            reply = getattr(output, "text", "") or ""
-            if reply:
-                for line in reply.splitlines():
-                    log.write(Text(line))
-            # /quit, /exit, /q set quit=True — honor it (previously ignored,
-            # so the reply printed and the app kept running).
-            if getattr(output, "quit", False):
-                self.exit()
-        except Exception as exc:
-            log.write(Text(f"└ Error: {type(exc).__name__}: {exc}", style="red"))
 
     # -- deploy tab (tab 6) ----------------------------------------------------
 

@@ -80,7 +80,6 @@ class ChatPane(Vertical, can_focus=True):
                     style="dim italic",
                 )
             )
-        self.query_one("#chat-input", Input).focus()
 
     def on_unmount(self) -> None:
         """Close the engine on exit so an armed audit is finished (RUN_ENDED

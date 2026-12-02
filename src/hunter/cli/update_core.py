@@ -76,7 +76,13 @@ __all__ = [
 ]
 
 GITHUB_RELEASES_URL = "https://api.github.com/repos/zaaaxx11/HunterOsHarness/releases/latest"
-GITHUB_TAGS_URL = "https://api.github.com/repos/zaaaxx11/HunterOsHarness/tags"
+# per_page=100 (GitHub's max): the default page size is 30, so past the 30th
+# tag the newest semver tag would fall off page 1 and `hunter update` would
+# call a 10-patches-behind operator "up to date". Paging beyond this single
+# page is deliberately not implemented — 100 tags is far beyond this repo's
+# release history, and the tags call is best-effort (the releases + PyPI
+# fallbacks still decide the answer).
+GITHUB_TAGS_URL = "https://api.github.com/repos/zaaaxx11/HunterOsHarness/tags?per_page=100"
 PYPI_JSON_URL = "https://pypi.org/pypi/hunteros-harness/json"
 RAW_INSTALL_SH = "https://raw.githubusercontent.com/zaaaxx11/HunterOsHarness/main/install.sh"
 RAW_INSTALL_PS1 = "https://raw.githubusercontent.com/zaaaxx11/HunterOsHarness/main/install.ps1"

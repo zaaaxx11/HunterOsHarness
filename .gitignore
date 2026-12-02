@@ -51,3 +51,4 @@ secrets.*
 *_secret*
 *_token*
 !.github/workflows/*.yml
+.hermes/

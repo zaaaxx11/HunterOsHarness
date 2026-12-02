@@ -39,6 +39,13 @@ from .l4_evidence import (
     trail_path,
     write_evidence,
 )
+from .l5_bugbounty import (
+    CLASS_PROOFS,
+    EXCLUDED_CLASSES,
+    TriageResult,
+    Check,
+    triage_finding,
+)
 
 __all__ = [
     "verify_claim",
@@ -59,6 +66,11 @@ __all__ = [
     "load_trail",
     "sha256_text",
     "trail_path",
+    "triage_finding",
+    "TriageResult",
+    "Check",
+    "CLASS_PROOFS",
+    "EXCLUDED_CLASSES",
 ]
 
 

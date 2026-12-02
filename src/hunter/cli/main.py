@@ -150,6 +150,86 @@ def _ledger_guard(exc: Exception) -> typer.Exit:
     return typer.Exit(1)
 
 
+@app.command()
+def triage(
+    run_id: str | None = typer.Argument(None, help="Run id, or 'all' to triage every finding in the ledger (default: latest run)."),
+    state: Path | None = typer.Option(None, "--state", help="State directory."),
+    in_scope: str | None = typer.Option(
+        None, "--in-scope", help="Comma-separated in-scope hosts (e.g. btcgpu.org,btgofficial.org)."
+    ),
+    min_verdict: str = typer.Option(
+        "NEEDS FIXES", "--min", help="Only print findings at or above this verdict (READY|NEEDS FIXES|DO NOT SUBMIT)."
+    ),
+) -> None:
+    """Triage findings against bug-bounty report discipline (claude-kit rules).
+
+    Returns a per-finding verdict (READY / NEEDS FIXES / DO NOT SUBMIT) backed by
+    cited checks. A finding is never marked READY on model opinion alone — it needs
+    a replayable PoC and an in-scope target. Out-of-scope or excluded-class findings
+    are DO NOT SUBMIT.
+    """
+    from hunter.verify import triage_finding
+    from hunter.verify.l5_bugbounty import TriageResult
+
+    ledger = _open_ledger(state)
+    try:
+        want_all = (run_id or "").lower() == "all"
+        if want_all:
+            findings = ledger.findings()
+            rid = "all runs"
+        else:
+            rid = run_id or _latest_run_id(ledger)
+            findings = ledger.findings(rid)
+
+        if not findings:
+            err_console.print(f"[hunter.error]No findings in run {rid}.[/hunter.error]")
+            raise typer.Exit(1)
+
+        scope_list = [s.strip().lower() for s in (in_scope or "").split(",") if s.strip()]
+
+        rank = {"READY": 0, "NEEDS FIXES": 1, "DO NOT SUBMIT": 2}
+        want = rank.get(min_verdict.upper(), 1)
+
+        ready = passed = 0
+        for f in findings:
+            claim = {
+                "id": f.id,
+                "target": f.endpoint or (f.key or ""),
+                "title": f.title,
+                "description": f.description,
+                "impact": f.impact,
+                "payload_used": f.payload_used,
+                "poc": (f.poc_path or ""),
+                "evidence": f.payload_used or "",
+                "cwe": f.cwe,
+            }
+            # pull the PoC file contents if referenced
+            if f.poc_path and Path(f.poc_path).is_file():
+                try:
+                    claim["poc"] = Path(f.poc_path).read_text(encoding="utf-8", errors="replace")
+                except Exception:  # noqa: BLE001
+                    pass
+            res: TriageResult = triage_finding(claim, in_scope=scope_list)
+            if rank.get(res.verdict, 1) >= want:
+                console.print(f"\n[bold]{f.title or f.id}[/bold]  [{res.verdict}]({f.id})")
+                if res.checks:
+                    for c in res.checks:
+                        tag = {"critical": "red", "major": "yellow", "strong": "yellow", "minor": "cyan"}.get(c.severity, "white")
+                        console.print(f"  [{tag}]{c.severity.upper()} · {c.category}[/{tag}]: {c.quote}")
+                        console.print(f"    → fix: {c.fix}")
+                if res.good:
+                    for g in res.good:
+                        console.print(f"  [green]✓[/green] {g}")
+            if res.verdict == "READY":
+                ready += 1
+            passed += 1
+
+        console.print(f"\n[bold]Triage of {passed} findings:[/bold] {ready} READY, "
+                      f"{passed - ready} below '{min_verdict}'.")
+    finally:
+        ledger.close()
+
+
 def _latest_run_id(ledger: Ledger) -> str:
     runs = ledger.runs()
     if not runs:
@@ -463,12 +543,12 @@ def hunt(
                 err_console.print("[hunter.error]BLOCKED:[/hunter.error] no hunt target found in description")
                 raise typer.Exit(3)
 
-    # Agent mode: every hunt runs through the daemon BFS scheduler.
-    # A single target is one task in the queue; multiple targets are
-    # multiple tasks. The daemon handles ordering, retry, and child
-    # spawning. One session, one daemon — no free-form loops.
+    # Agent mode: hunts run in-process via run_targets(). The daemon BFS
+    # scheduler was removed — there is no daemon to check or start, so the
+    # old "is the daemon running / boot the daemon" guard here was dead
+    # code (start_daemon is a stub that always returned 0). run_targets()
+    # below executes each target directly in this process.
     if len(targets or []) >= 1:
-        from hunter._daemon_shim import daemon_running, start_daemon
         from hunter.duration import parse_duration
         from hunter.home import state_dir as _state_dir
         from hunter.tools.scope import scope_from_manifest
@@ -588,25 +668,6 @@ def hunt(
             # every host in the approved scope — individual enqueue
             # calls to the daemon stub are unnecessary and were silently
             # dropping targets since the daemon was removed.
-        try:
-            running, _ = daemon_running(resolved_state)
-            if not running:
-                start_code = start_daemon(resolved_state)
-                if start_code != 0:
-                    # LOUD: a failed boot must not silently leave a queue
-                    # nothing consumes (RagLoop runs with manage_daemon=False).
-                    err_console.print(
-                        f"[hunter.error]BLOCKED:[/hunter.error] daemon failed to start (code {start_code})"
-                    )
-                    raise typer.Exit(3)
-        except typer.Exit:
-            raise
-        except Exception as exc:
-            err_console.print(
-                f"[hunter.error]BLOCKED:[/hunter.error] daemon start check failed: "
-                f"{type(exc).__name__}: {exc}"
-            )
-            raise typer.Exit(3) from exc
         if first_scope is None:
             # No target produced a scope (empty target list). Refuse rather
             # than hand RagConfig a None it will choke on later.

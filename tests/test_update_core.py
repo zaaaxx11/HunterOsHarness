@@ -39,7 +39,9 @@ runner = CliRunner()
 
 # Normative endpoint constants (§3.1) — module constants must match these.
 GITHUB_RELEASES_URL = "https://api.github.com/repos/zaaaxx11/HunterOsHarness/releases/latest"
-GITHUB_TAGS_URL = "https://api.github.com/repos/zaaaxx11/HunterOsHarness/tags"
+# per_page=100 so a repo with more than GitHub's default 30 tags still sees the
+# newest tag on page 1 (payload cap noted in the src constant).
+GITHUB_TAGS_URL = "https://api.github.com/repos/zaaaxx11/HunterOsHarness/tags?per_page=100"
 PYPI_JSON_URL = "https://pypi.org/pypi/hunteros-harness/json"
 RAW_INSTALL_SH = "https://raw.githubusercontent.com/zaaaxx11/HunterOsHarness/main/install.sh"
 RAW_INSTALL_PS1 = "https://raw.githubusercontent.com/zaaaxx11/HunterOsHarness/main/install.ps1"
