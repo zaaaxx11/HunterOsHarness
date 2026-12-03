@@ -134,6 +134,32 @@ XSS_PAYLOADS = [
 ]
 
 
+def _is_executable_reflection(body: str, payload: str) -> bool:
+    """True only when *payload* lands in an executable HTML context.
+
+    A payload sitting inside a hidden ``<input value="...">`` (e.g. GitHub's
+    ``return_to`` field) is echoed by design and is NOT XSS — it never executes.
+    Only reflection in the HTML body / attribute / script context counts.
+    """
+    idx = body.find(payload)
+    while idx >= 0:
+        # find the enclosing tag
+        tag_start = body.rfind("<", 0, idx)
+        tag_end = body.find(">", idx)
+        tag = body[tag_start:tag_end + 1] if tag_start >= 0 and tag_end >= 0 else ""
+        low_tag = tag.lower()
+        # inside a hidden/any input value attribute -> inert
+        if "<input" in low_tag and 'value="' in low_tag:
+            idx = body.find(payload, idx + 1)
+            continue
+        # inside a textarea/comment -> inert
+        if "<textarea" in low_tag or "<!--" in body[max(0, tag_start - 60):idx]:
+            idx = body.find(payload, idx + 1)
+            continue
+        return True
+    return False
+
+
 def _test_xss(endpoint: str, param: str | None, base: str | None = None) -> DeepDiveResult:
     if not param:
         return DeepDiveResult("", "", "xss", "UNVERIFIABLE", "no parameter to inject")
@@ -141,11 +167,18 @@ def _test_xss(endpoint: str, param: str | None, base: str | None = None) -> Deep
     body = ""
     for payload in XSS_PAYLOADS:
         status, body, _ = _fetch(endpoint, params={param: payload}, base=base)
-        # reflected verbatim (dangerous context) -> exploitable
-        if payload in body:
+        # reflected in an EXECUTABLE context -> exploitable
+        if payload in body and _is_executable_reflection(body, payload):
             return DeepDiveResult(
                 "", "", "xss", "EXPLOITABLE",
-                f"payload reflected verbatim in response (param={param})",
+                f"payload reflected in executable HTML context (param={param})",
+                request=f"GET {endpoint}?{param}={payload}", response_excerpt=body[:300], status_code=status,
+            )
+        # reflected but inert (hidden input value) -> not exploitable
+        if payload in body:
+            return DeepDiveResult(
+                "", "", "xss", "NOT EXPLOITABLE",
+                f"payload reflected only in inert context (hidden input/textarea) (param={param})",
                 request=f"GET {endpoint}?{param}={payload}", response_excerpt=body[:300], status_code=status,
             )
         # encoded but present -> not exploitable as-is
