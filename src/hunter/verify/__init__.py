@@ -46,6 +46,13 @@ from .l5_bugbounty import (
     Check,
     triage_finding,
 )
+from .deepdive import (
+    deep_dive_finding,
+    deep_dive_all,
+    deep_dive_loop,
+    DeepDiveResult,
+    VERDICTS as DD_VERDICTS,
+)
 
 __all__ = [
     "verify_claim",
@@ -71,6 +78,11 @@ __all__ = [
     "Check",
     "CLASS_PROOFS",
     "EXCLUDED_CLASSES",
+    "deep_dive_finding",
+    "deep_dive_all",
+    "deep_dive_loop",
+    "DeepDiveResult",
+    "DD_VERDICTS",
 ]
 
 

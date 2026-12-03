@@ -404,6 +404,11 @@ class RagConfig:
     #: actually hunt instead of exiting 0 over an untouched ledger.
     run_inline: bool = False
     provider: Any = None
+    #: Auto deep-dive loop caps. Each RAG cycle live-probes findings and
+    #: discovers new surface from the responses; these bound the work so one
+    #: cycle cannot monopolise the hunt.
+    max_deepdive_rounds: int = 6
+    max_deepdive_probes: int = 300
 
 
 class RagLoop:
@@ -532,6 +537,52 @@ class RagLoop:
         )
         # exit_code 2 = findings, 0 = clean; both mean the child actually ran.
         return outcome.exit_code in (0, 2)
+
+    def _deep_dive_pass(self) -> dict[str, Any] | None:
+        """Auto deep-dive: prove/disprove every finding on the live wire, then
+        feed any newly discovered in-scope surfaces back as child targets.
+
+        This is the enforcement half of the report discipline: a candidate is not
+        a real finding until a fresh request shows it. Runs as a best-effort pass
+        inside the RAG cycle — if it errors, the cycle continues (findings still
+        feed the normal child planner).
+        """
+        from hunter.verify.deepdive import deep_dive_loop
+
+        ledger = self._ledger()
+        try:
+            findings = ledger.findings()
+            if not findings:
+                return None
+            in_scope = list(self.config.scope.allowed_hosts)
+            result = deep_dive_loop(
+                findings,
+                max_rounds=self.config.max_deepdive_rounds,
+                max_probes=self.config.max_deepdive_probes,
+                in_scope_hosts=in_scope,
+            )
+        except Exception as exc:  # noqa: BLE001 — deep-dive must never break the cycle
+            _rag_log(f"[rag] deep-dive pass errored: {type(exc).__name__}: {exc}")
+            return None
+        finally:
+            with contextlib.suppress(Exception):
+                ledger.close()
+
+        exploitable = result.get("exploitable") or []
+        for r in exploitable:
+            _rag_log(
+                f"[rag] DEEP-DIVE EXPLOITABLE {r.get('finding_id')} "
+                f"({r.get('klass')}) — {r.get('reason')}"
+            )
+        vc = result.get("verdict_counts", {})
+        _rag_log(
+            f"[rag] deep-dive pass: rounds={result.get('rounds')} "
+            f"probes={result.get('probes')} "
+            f"exploitable={vc.get('EXPLOITABLE',0)} "
+            f"not_exploitable={vc.get('NOT EXPLOITABLE',0)} "
+            f"unverifiable={vc.get('UNVERIFIABLE',0)}"
+        )
+        return result
 
     def _cycle(self) -> list[str]:
         """One feeder cycle. Returns list of enqueued targets."""

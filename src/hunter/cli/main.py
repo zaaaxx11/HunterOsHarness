@@ -230,6 +230,53 @@ def triage(
         ledger.close()
 
 
+@app.command()
+def deepdive(
+    run_id: str | None = typer.Argument(None, help="Run id, or 'all' to deep-dive every finding in the ledger (default: latest run)."),
+    state: Path | None = typer.Option(None, "--state", help="State directory."),
+) -> None:
+    """Re-issue a live probe for each finding and prove/disprove it on the wire.
+
+    A finding is EXPLOITABLE only if a fresh request to the real target shows the
+    bug; NOT EXPLOITABLE if the response disproves it; UNVERIFIABLE if there is no
+    testable surface. This is the enforcement half of the report discipline: no
+    live proof, no claim.
+    """
+    from hunter.verify import deep_dive_all, DeepDiveResult
+
+    ledger = _open_ledger(state)
+    try:
+        want_all = (run_id or "").lower() == "all"
+        findings = ledger.findings() if want_all else ledger.findings(run_id or _latest_run_id(ledger))
+        if not findings:
+            err_console.print("[hunter.error]No findings to deep-dive.[/hunter.error]")
+            raise typer.Exit(1)
+
+        exploitable = unverifiable = 0
+        for r in deep_dive_all(findings):
+            if r.verdict == "EXPLOITABLE":
+                exploitable += 1
+                tag = "red"
+            elif r.verdict == "UNVERIFIABLE":
+                unverifiable += 1
+                tag = "cyan"
+            else:
+                tag = "green"
+            console.print(f"\n[bold]{r.finding_id} · {r.title}[/bold]  [{tag}]{r.verdict}[/{tag}]")
+            console.print(f"  class: {r.klass}")
+            if r.request:
+                console.print(f"  req: {r.request}")
+            console.print(f"  → {r.reason}")
+            if r.response_excerpt:
+                console.print(f"  resp: {r.response_excerpt[:200]}")
+
+        console.print(f"\n[bold]Deep-dive:[/bold] {exploitable} EXPLOITABLE, "
+                      f"{len(findings) - exploitable - unverifiable} NOT EXPLOITABLE, "
+                      f"{unverifiable} UNVERIFIABLE.")
+    finally:
+        ledger.close()
+
+
 def _latest_run_id(ledger: Ledger) -> str:
     runs = ledger.runs()
     if not runs:
