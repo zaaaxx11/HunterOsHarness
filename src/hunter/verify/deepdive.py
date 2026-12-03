@@ -65,17 +65,51 @@ class DeepDiveResult:
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 
 
+def _normalize_target(url: str, base: str | None = None) -> str | None:
+    """Return an absolute http(s) URL, or None when *url* is not usable.
+
+    Findings sometimes carry a relative endpoint (``/``, ``/api/v1/``) or a
+    bare host. Resolve against *base* (default: the seed target) so the probe
+    hits a real host instead of raising ``unknown url type`` inside urllib.
+    """
+    u = (url or "").strip()
+    if not u:
+        return None
+    if u.startswith("//"):
+        u = "https:" + u
+    elif u.startswith("/"):
+        if not base:
+            return None
+        u = urljoin(base, u)
+    elif "://" not in u:
+        # bare host like "bitpay.com" or "bitpay.com/api"
+        u = "https://" + u
+    try:
+        p = urlparse(u)
+    except Exception:  # noqa: BLE001
+        return None
+    if p.scheme not in ("http", "https") or not p.netloc:
+        return None
+    return u
+
+
 def _fetch(url: str, method: str = "GET", params: dict[str, str] | None = None,
-           extra_headers: dict[str, str] | None = None, timeout: int = 20) -> tuple[int | None, str, dict[str, str]]:
-    """Return (status, body, headers) for a request. Network errors -> (None, '', {})."""
-    target = url
+           extra_headers: dict[str, str] | None = None, timeout: int = 20,
+           base: str | None = None) -> tuple[int | None, str, dict[str, str]]:
+    """Return (status, body, headers) for a request. Network/URL errors -> (None, '', {})."""
+    target = _normalize_target(url, base)
+    if target is None:
+        return None, "", {}
     if params:
         sep = "&" if "?" in target else "?"
         target = target + sep + urlencode(params)
     headers = {"User-Agent": UA, "Accept": "*/*"}
     if extra_headers:
         headers.update(extra_headers)
-    req = urllib.request.Request(target, headers=headers, method=method.upper())
+    try:
+        req = urllib.request.Request(target, headers=headers, method=method.upper())
+    except Exception:  # noqa: BLE001 - malformed URL must not raise
+        return None, "", {}
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             body = r.read().decode("utf-8", "replace")
@@ -100,13 +134,13 @@ XSS_PAYLOADS = [
 ]
 
 
-def _test_xss(endpoint: str, param: str | None) -> DeepDiveResult:
+def _test_xss(endpoint: str, param: str | None, base: str | None = None) -> DeepDiveResult:
     if not param:
         return DeepDiveResult("", "", "xss", "UNVERIFIABLE", "no parameter to inject")
     status: int | None = None
     body = ""
     for payload in XSS_PAYLOADS:
-        status, body, _ = _fetch(endpoint, params={param: payload})
+        status, body, _ = _fetch(endpoint, params={param: payload}, base=base)
         # reflected verbatim (dangerous context) -> exploitable
         if payload in body:
             return DeepDiveResult(
@@ -128,10 +162,10 @@ def _test_xss(endpoint: str, param: str | None) -> DeepDiveResult:
     )
 
 
-def _test_open_redirect(endpoint: str, param: str | None) -> DeepDiveResult:
+def _test_open_redirect(endpoint: str, param: str | None, base: str | None = None) -> DeepDiveResult:
     evil = "https://evil.example.com/bitpay-pwned"
     p = param or "return_to"  # common names
-    status, body, hdrs = _fetch(endpoint, params={p: evil})
+    status, body, hdrs = _fetch(endpoint, params={p: evil}, base=base)
     loc = hdrs.get("location", "")
     if loc and "evil.example.com" in loc:
         return DeepDiveResult(
@@ -152,9 +186,9 @@ def _test_open_redirect(endpoint: str, param: str | None) -> DeepDiveResult:
     )
 
 
-def _test_cors(endpoint: str) -> DeepDiveResult:
+def _test_cors(endpoint: str, base: str | None = None) -> DeepDiveResult:
     origin = "https://evil.example.com"
-    status, body, hdrs = _fetch(endpoint, extra_headers={"Origin": origin})
+    status, body, hdrs = _fetch(endpoint, extra_headers={"Origin": origin}, base=base)
     acao = hdrs.get("access-control-allow-origin", "")
     acac = hdrs.get("access-control-allow-credentials", "")
     # reflected attacker origin + credentials + (ideally) sensitive body
@@ -184,9 +218,9 @@ def _test_cors(endpoint: str) -> DeepDiveResult:
     )
 
 
-def _test_auth_bypass(endpoint: str) -> DeepDiveResult:
+def _test_auth_bypass(endpoint: str, base: str | None = None) -> DeepDiveResult:
     # Try without auth; if it returns 200 with data (not a login/error page), flag
-    status, body, _ = _fetch(endpoint)
+    status, body, _ = _fetch(endpoint, base=base)
     if status == 200 and len(body) > 50:
         # crude: look for data-ish content vs login wall
         if re.search(r"(login|sign in|unauthorized|forbidden|401|403|please log)", body, re.I):
@@ -207,8 +241,8 @@ def _test_auth_bypass(endpoint: str) -> DeepDiveResult:
     )
 
 
-def _test_headers(endpoint: str) -> DeepDiveResult:
-    status, body, hdrs = _fetch(endpoint)
+def _test_headers(endpoint: str, base: str | None = None) -> DeepDiveResult:
+    status, body, hdrs = _fetch(endpoint, base=base)
     missing = [h for h in ("x-frame-options", "x-content-type-options", "strict-transport-security", "content-security-policy")
                if h not in hdrs]
     if not missing:
@@ -225,8 +259,14 @@ def _test_headers(endpoint: str) -> DeepDiveResult:
 # Dispatcher
 # ---------------------------------------------------------------------------
 
-def deep_dive_finding(finding: Any) -> DeepDiveResult:
-    """Run the right probe for a finding and return a verdict backed by the wire."""
+def deep_dive_finding(finding: Any, base: str | None = None) -> DeepDiveResult:
+    """Run the right probe for a finding and return a verdict backed by the wire.
+
+    *base* is the seed target URL, used to resolve relative endpoints (``/``,
+    ``/api/v1/``) that findings sometimes carry. An endpoint that cannot be
+    normalized to an absolute http(s) URL is UNVERIFIABLE — never silently
+    counted as NOT EXPLOITABLE.
+    """
     fid = getattr(finding, "id", "")
     title = getattr(finding, "title", "")
     klass = (getattr(finding, "klass", "") or "unknown").lower()
@@ -238,30 +278,39 @@ def deep_dive_finding(finding: Any) -> DeepDiveResult:
 
     res = DeepDiveResult(fid, title, klass, "UNVERIFIABLE", "no testable surface")
 
+    # Reject unusable endpoints up front so a bad URL is never reported as a
+    # clean "not exploitable" (that would be a false negative).
+    if _normalize_target(endpoint, base) is None:
+        res.reason = f"endpoint {endpoint!r} is not a usable absolute URL"
+        res.finding_id = fid
+        res.title = title
+        res.klass = klass
+        return res
+
     # classify by klass or title keywords
     low_title = title.lower()
     if "xss" in klass or "xss" in low_title:
-        res = _test_xss(endpoint, param)
+        res = _test_xss(endpoint, param, base=base)
     elif "redirect" in klass or "open-redirect" in klass or "open redirect" in low_title:
-        res = _test_open_redirect(endpoint, param)
+        res = _test_open_redirect(endpoint, param, base=base)
     elif "cors" in klass or "access-control" in klass:
-        res = _test_cors(endpoint)
+        res = _test_cors(endpoint, base=base)
     elif "auth" in klass or "auth-bypass" in low_title or "authorization" in low_title:
-        res = _test_auth_bypass(endpoint)
+        res = _test_auth_bypass(endpoint, base=base)
     elif "header" in klass or "missing security" in low_title or "security header" in low_title:
-        res = _test_headers(endpoint)
+        res = _test_headers(endpoint, base=base)
     elif "clickjack" in low_title:
-        res = _test_headers(endpoint)  # X-Frame-Options is a header check
+        res = _test_headers(endpoint, base=base)  # X-Frame-Options is a header check
     else:
         # unknown class: if it has a param, try XSS + redirect; else headers
         if param:
-            rx = _test_xss(endpoint, param)
+            rx = _test_xss(endpoint, param, base=base)
             if rx.verdict != "UNVERIFIABLE":
                 res = rx
             else:
-                res = _test_open_redirect(endpoint, param)
+                res = _test_open_redirect(endpoint, param, base=base)
         elif endpoint:
-            res = _test_headers(endpoint)
+            res = _test_headers(endpoint, base=base)
 
     res.finding_id = fid
     res.title = title
@@ -269,8 +318,8 @@ def deep_dive_finding(finding: Any) -> DeepDiveResult:
     return res
 
 
-def deep_dive_all(findings: list[Any]) -> list[DeepDiveResult]:
-    return [deep_dive_finding(f) for f in findings]
+def deep_dive_all(findings: list[Any], base: str | None = None) -> list[DeepDiveResult]:
+    return [deep_dive_finding(f, base=base) for f in findings]
 
 
 # ---------------------------------------------------------------------------
@@ -311,6 +360,7 @@ def deep_dive_loop(
     max_rounds: int = 8,
     max_probes: int = 400,
     in_scope_hosts: list[str] | None = None,
+    base_url: str | None = None,
 ) -> dict[str, Any]:
     """Autonomous deep-dive.
 
@@ -319,9 +369,15 @@ def deep_dive_loop(
     queue fresh probes for anything unproven. Re-probe until either the queue is
     empty, a cap is hit, or every live probe returns NOT EXPLOITABLE (we "give up").
 
+    *base_url* resolves relative endpoints (``/``, ``/api/v1/``) carried by some
+    findings. Probes that cannot reach a host are counted UNVERIFIABLE, never as
+    a silent NOT EXPLOITABLE.
+
     Returns a summary: verdicts, rounds run, probes issued, and any EXPLOITABLE.
     """
     in_scope = {h.lower() for h in (in_scope_hosts or [])}
+    if base_url is None:
+        base_url = next((f"https://{h}" for h in sorted(in_scope)), None)
 
     def _in_scope(url: str) -> bool:
         if not in_scope:
@@ -341,7 +397,7 @@ def deep_dive_loop(
         ep = getattr(f, "endpoint", "") or ""
         pr = getattr(f, "param", None)
         pr = None if pr in (None, "None", "none", "-", "N/A", "null") else pr
-        if ep and _in_scope(ep):
+        if ep and _in_scope(_normalize_target(ep, base_url) or ep):
             queue.append((ep, pr))
 
     probes = 0
@@ -368,7 +424,7 @@ def deep_dive_loop(
             f.method = "GET"
             f.param = param
             f.payload_used = ""
-            res = deep_dive_finding(f)
+            res = deep_dive_finding(f, base=base_url)
             results.append(res)
             if res.verdict == "EXPLOITABLE":
                 exploitable.append(res)

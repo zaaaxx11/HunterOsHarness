@@ -560,6 +560,7 @@ class RagLoop:
                 max_rounds=self.config.max_deepdive_rounds,
                 max_probes=self.config.max_deepdive_probes,
                 in_scope_hosts=in_scope,
+                base_url=self.config.target,
             )
         except Exception as exc:  # noqa: BLE001 — deep-dive must never break the cycle
             _rag_log(f"[rag] deep-dive pass errored: {type(exc).__name__}: {exc}")
@@ -795,6 +796,12 @@ class RagLoop:
             if delta > 0:
                 line += f" (+{delta} new)"
             _rag_log(line)
+
+            # Auto deep-dive: prove/disprove findings on the live wire, discover
+            # new surface, feed it back as child targets. Best-effort — never
+            # blocks the cycle.
+            if not self.config.dry_run:
+                self._deep_dive_pass()
 
             # Idle-spin guard removed: LLM is probabilistic — each call can
             # produce a different result even on the same target. Looping
