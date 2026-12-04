@@ -335,7 +335,49 @@ def _surface_hint(url: str, local_root: str | None) -> str:
 
     Detection is by evidence, not by URL shape: a local root that actually
     contains .sol files is contract source, whatever the URL looks like.
+    GitHub repo URLs (github.com/<org>/<repo>) are source-code targets, not
+    web-surface targets — the model must clone and read, not crawl.
     """
+    # --- GitHub repo detection -------------------------------------------
+    # A URL like https://github.com/zendesk or https://github.com/zendesk/samson
+    # is a SOURCE CODE target. The login/signup/password_reset pages on
+    # github.com are the GitHub platform, NOT the target's attack surface.
+    if not local_root:
+        try:
+            from urllib.parse import urlparse as _up
+            _p = _up(url)
+            if _p.scheme in ("http", "https") and _p.netloc.lower() in ("github.com", "www.github.com"):
+                _parts = [s for s in _p.path.split("/") if s]
+                if _parts:
+                    _org = _parts[0]
+                    _repo = _parts[1] if len(_parts) > 1 else None
+                    if _repo:
+                        return (
+                            f"\nThis is a **GitHub source-code repository** "
+                            f"(github.com/{_org}/{_repo}). The audit surface is the "
+                            f"REPO SOURCE CODE, not the GitHub website. "
+                            f"DO NOT probe github.com/login, github.com/signup, "
+                            f"or any GitHub platform pages — those are out of scope. "
+                            f"Use git_clone to clone the repo, then local_read to "
+                            f"read source files, and audit the code for vulnerabilities "
+                            f"(SSRF, SQLi, XSS, RCE, secrets, auth flaws, etc.). "
+                            f"http_request against github.com is NOT the audit method here."
+                        )
+                    else:
+                        return (
+                            f"\nThis is a **GitHub organization** (github.com/{_org}). "
+                            f"The audit surface is the SOURCE CODE of the repos under "
+                            f"this org. DO NOT probe github.com/login, signup, or any "
+                            f"GitHub platform pages. First, list the repos for "
+                            f"{_org} (use http_request on the GitHub API: "
+                            f"https://api.github.com/orgs/{_org}/repos?per_page=100), "
+                            f"then git_clone each repo and audit the source code for "
+                            f"vulnerabilities. http_request against github.com web pages "
+                            f"is NOT the audit method here."
+                        )
+        except Exception:  # noqa: BLE001
+            pass
+
     if not local_root:
         return ""
     try:
