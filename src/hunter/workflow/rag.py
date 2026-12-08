@@ -588,19 +588,21 @@ class RagLoop:
         Source audit means reading code, not GET-ing github.com. A repo URL is
         cloned shallow into /tmp and the clone is what gets hunted. Returns None
         when the URL is not a repo or the clone failed (caller falls back).
+
+        Classification is shared with the prompt builder (hunter.agent.github_url)
+        so a platform page like github.com/events/foo/bar is never mistaken for a
+        repo and cloned — that produced a real rc=128 failure in the Shopify run.
         """
         import subprocess
 
-        try:
-            p = urlparse(target)
-        except Exception:  # noqa: BLE001
+        from hunter.agent.github_url import REPO as _REPO_KIND, kind_of as _gh_kind, platform as _gh_platform
+
+        if _gh_kind(target) != _REPO_KIND:
             return None
-        if p.netloc.lower() not in ("github.com", "www.github.com"):
+        _name = _gh_platform(target)
+        if not _name or "/" not in _name:
             return None
-        parts = [s for s in p.path.split("/") if s]
-        if len(parts) < 2:
-            return None
-        org, repo = parts[0], parts[1].removesuffix(".git")
+        org, repo = _name.split("/", 1)
         safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in f"{org}-{repo}")
         dest = Path("/tmp") / f"audit-{safe}"
         if dest.is_dir() and any(dest.iterdir()):
