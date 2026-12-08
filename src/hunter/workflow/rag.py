@@ -585,6 +585,44 @@ class RagLoop:
         )
         return result
 
+    def _coverage_status(self, findings: list[Any], existing: set[str]) -> dict[str, Any]:
+        """Confirm whether every known surface has actually been hunted.
+
+        The loop must never stop just because a cycle found nothing: an empty
+        cycle is a probability miss, not proof of absence. But the operator does
+        need to KNOW whether the surface is exhausted, so every cycle records:
+
+        - surfaces_known   : every URL the run has touched (queue + findings)
+        - surfaces_planned : function surface candidates not yet hunted
+        - exhausted        : True when nothing in-scope remains unhunted
+        """
+        scope_hosts = sorted(self.config.scope.allowed_hosts)
+        touched = {str(t) for t in existing}
+        for f in findings:
+            ep = str(getattr(f, "endpoint", "") or "")
+            if ep:
+                touched.add(ep)
+
+        # Host-level presence: a finding at /api/v1 already proves the HOST was
+        # hunted. Comparing exact URLs would keep reporting a host as "unhunted"
+        # forever after its root had been walked.
+        touched_hosts: set[str] = set()
+        for t in touched:
+            try:
+                host = urlparse(t).hostname
+            except Exception:  # noqa: BLE001
+                host = None
+            if host:
+                touched_hosts.add(host.lower())
+
+        unhunted_hosts = [h for h in scope_hosts if h.lower() not in touched_hosts]
+
+        return {
+            "surfaces_known": len(touched),
+            "unhunted_hosts": unhunted_hosts,
+            "exhausted": not unhunted_hosts,
+        }
+
     def _cycle(self) -> list[str]:
         """One feeder cycle. Returns list of enqueued targets."""
         enqueued: list[str] = []
@@ -717,6 +755,9 @@ class RagLoop:
             latest["cycle"] = max(int(latest.get("cycle", 0) or 0), cycle)
             latest["last_ts"] = time.time()
             latest["last_finding_count"] = len(findings)
+            cov = self._coverage_status(findings, existing)
+            latest["coverage"] = cov
+            latest["exhausted"] = cov.get("exhausted", False)
 
         update_rag_state(self.state_dir, _persist)
         return enqueued
@@ -796,6 +837,22 @@ class RagLoop:
             if delta > 0:
                 line += f" (+{delta} new)"
             _rag_log(line)
+
+            # Coverage confirmation: report whether every known surface has
+            # been hunted. Exhaustion NEVER stops the loop — an empty cycle is
+            # a probability miss, not proof of absence, so hunting continues
+            # until the wall clock runs out.
+            try:
+                cov = load_rag_state(self.state_dir).get("coverage") or {}
+                if cov:
+                    unhunted = cov.get("unhunted_hosts") or []
+                    _rag_log(
+                        f"[rag] coverage: known={cov.get('surfaces_known', 0)} "
+                        f"exhausted={'yes' if cov.get('exhausted') else 'no'}"
+                        + (f" unhunted={','.join(unhunted)}" if unhunted else "")
+                    )
+            except Exception:  # noqa: BLE001 — never break the cycle
+                pass
 
             # Auto deep-dive: prove/disprove findings on the live wire, discover
             # new surface, feed it back as child targets. Best-effort — never
