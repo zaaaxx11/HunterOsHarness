@@ -775,9 +775,9 @@ def _create_finding_request(args: dict[str, Any], ctx: ToolContext) -> ToolOutco
     # claim (endpoint is a local path), every local_read hit must live in a source
     # file, not documentation, lockfiles, VCS metadata or changelogs.
     _DOC_PATH_MARKERS = (
-        ".git/", "readme", "license", "changelog", "changeset/", ".md\"",
-        ".md'", ".md,", "lock", "package-lock", "yarn.lock", "gemfile.lock",
-        "docs/", "doc/", "example", "fixture", "sample",
+        ".git/", ".github/", ".gitlab/", "readme", "license", "changelog",
+        "changeset/", ".md\"", ".md'", ".md,", "lock", "package-lock",
+        "yarn.lock", "gemfile.lock", "docs/", "doc/", "example", "fixture", "sample",
     )
     if endpoint and not endpoint.startswith(("http://", "https://")):
         off_topic: list[str] = []
@@ -788,6 +788,11 @@ def _create_finding_request(args: dict[str, Any], ctx: ToolContext) -> ToolOutco
             hits = (row["data"] or {}).get("hits") or []
             real = [h for h in hits if isinstance(h, dict) and h.get("path")]
             if not real:
+                # A local_read with NO hits carries only free text (a README
+                # dump, an empty read). That is not a code observation, so it
+                # cannot back a source-code claim — this is how "Evidence IDs
+                # present in audit directory" got filed against a gem README.
+                off_topic.append(eid)
                 continue
             allowed = [
                 h for h in real
@@ -808,6 +813,24 @@ def _create_finding_request(args: dict[str, Any], ctx: ToolContext) -> ToolOutco
                 "code vulnerability. Read the actual source file that implements "
                 "the behaviour and cite that read.",
             )
+
+    # R9 — a claim about GitHub's own site is never in scope for a source audit.
+    # `_endpoint_in_scope` accepts any github.com URL because that is the host in
+    # the manifest, so "missing security header on github.com/login" sailed
+    # through: it is GitHub's platform page, not the audited organization's code,
+    # and missing headers are non-qualifying anyway.
+    try:
+        from hunter.agent.github_url import PLATFORM as _PLAT_KIND, kind_of as _gh_kind
+        if _gh_kind(endpoint) == _PLAT_KIND:
+            return _blocked(
+                "finding.r9_github_platform",
+                "RULE-E5: the endpoint is a GitHub platform page (login, signup, "
+                "features, marketplace, ...), not the audited organization's code. "
+                "GitHub's own site is out of scope for this engagement; audit the "
+                "cloned repository instead.",
+            )
+    except Exception:  # noqa: BLE001 — classification is advisory, never fatal
+        pass
 
     # R4 — scope: the endpoint must belong to the target origin or an allowed
     # host. Skip for "." (the sentinel meaning "not an HTTP surface") so a

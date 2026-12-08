@@ -118,3 +118,48 @@ def test_report_finding_tool_is_not_broken():
     import inspect
     src = inspect.getsource(_report_finding)
     assert "Confidence" not in src, "report_finding imports a symbol that no longer exists"
+
+
+def test_ci_workflow_file_is_not_code_evidence(tmp_path):
+    """.github/workflows/*.yml backed a 'package.json exposure' claim."""
+    ctx, ledger = _ctx(tmp_path)
+    ev = _add_evidence(ledger, "R-test", [
+        {"path": ".github/workflows/freshness.yml", "line": 1, "text": "on: push"},
+    ])
+    out = _claim(ctx, [ev], "Package.json Information Exposure",
+                 endpoint="/package.json")
+    assert out.blocked is True, out
+    assert out.code == "finding.r8_evidence_off_topic", out
+
+
+def test_gitlab_ci_file_is_not_code_evidence(tmp_path):
+    ctx, ledger = _ctx(tmp_path)
+    ev = _add_evidence(ledger, "R-test", [
+        {"path": ".gitlab/ci/build.yml", "line": 3, "text": "script: make"},
+    ])
+    out = _claim(ctx, [ev], "Package.json Information Exposure",
+                 endpoint="/package.json")
+    assert out.blocked is True, out
+
+
+def test_empty_hits_local_read_is_refused(tmp_path):
+    """A local_read with no hits (README dump) cannot back a code claim."""
+    ctx, ledger = _ctx(tmp_path)
+    ev = ledger.add_evidence("R-test", "local_read", {"hits": [], "text": "# Worldwide\n\nThe gem..."})
+    out = _claim(ctx, [ev], "Evidence IDs present in audit directory")
+    assert out.blocked is True, out
+    assert out.code == "finding.r8_evidence_off_topic", out
+
+
+@pytest.mark.parametrize("endpoint", [
+    "https://github.com/login",
+    "https://github.com/login/",
+    "https://github.com/features/copilot",
+    "https://github.com/marketplace",
+])
+def test_github_platform_endpoint_is_refused(tmp_path, endpoint):
+    ctx, ledger = _ctx(tmp_path)
+    ev = ledger.add_evidence("R-test", "http_exchange", {"method": "GET", "url": endpoint})
+    out = _claim(ctx, [ev], "Missing security header on GitHub page", endpoint=endpoint)
+    assert out.blocked is True, out
+    assert out.code == "finding.r9_github_platform", out
