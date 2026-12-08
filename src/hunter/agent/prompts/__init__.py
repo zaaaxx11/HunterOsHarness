@@ -324,6 +324,34 @@ def build_chat_messages(
     return messages
 
 
+_SOURCE_AUDIT_METHOD = (
+    "\nSOURCE AUDIT METHOD (follow it; a README is not an audit):\n"
+    "A. MAP: search_glob with pattern '*' (and '**/*.py', '**/*.js', '**/*.rb', "
+    "'**/*.go', '**/*.ts' as relevant) to see how many files exist and which "
+    "directories hold the real code. Note the count before you conclude anything.\n"
+    "B. RANK: pick the files that handle authentication/authorization, request "
+    "handling, input validation, SQL/ORM queries, file paths, subprocess/exec, "
+    "template rendering, deserialization, crypto and secrets. Skip README, docs, "
+    "LICENSE, CHANGELOG, lockfiles and vendored dependencies — reading them "
+    "proves nothing about the code.\n"
+    "C. READ AND MATCH: read_file each ranked candidate and grep with search_files "
+    "for the dangerous shapes: string-built SQL, `exec`/`eval`/`system`/`spawn` "
+    "with interpolated input, `yaml.load`/`pickle.loads`/`Marshal.load`, "
+    "`os.path.join` on user input, hardcoded keys/tokens/passwords, routes with "
+    "no auth decorator next to routes that have one, `verify=False`, unchecked "
+    "redirect targets.\n"
+    "D. REPORT: one finding per concrete issue, with file:line in the evidence. "
+    "If a file is clean, say so and move to the next — 'no issue found' is a "
+    "valid result, 'README read, audit complete' is not.\n"
+    "Work through as many ranked files as the budget allows; finishing early on "
+    "a large tree is the failure mode this method exists to prevent."
+)
+
+
+def _source_audit_method() -> str:
+    return _SOURCE_AUDIT_METHOD
+
+
 def _surface_hint(url: str, local_root: str | None) -> str:
     """Tell the brain what kind of target this is, and which tools fit.
 
@@ -377,10 +405,9 @@ def _surface_hint(url: str, local_root: str | None) -> str:
                     f"https://github.com/{_org}/{_repo} /tmp/audit-{_repo}`, "
                     f"then audit the cloned tree with the local tools: "
                     f"search_glob to list files, search_files to grep the code, "
-                    f"read_file to read a file. Audit the code for "
-                    f"vulnerabilities (SSRF, SQLi, XSS, RCE, secrets, auth flaws, "
-                    f"etc.). http_request against github.com is NOT the audit "
-                    f"method here."
+                    f"read_file to read a file. http_request against github.com "
+                    f"is NOT the audit method here."
+                    + _source_audit_method()
                 )
             if _kind == _ORG_KIND:
                 _org = _gh_platform(url)
@@ -410,7 +437,23 @@ def _surface_hint(url: str, local_root: str | None) -> str:
             return ""
         sol_files = sorted(root.rglob("*.sol"))
         if not sol_files:
-            return ""
+            # A cloned repository (JS/TS/Ruby/Go/Python/...) is a SOURCE tree
+            # with no .sol in it. Without a hint the model reads README and
+            # calls it a day — the audit method below is what makes it work
+            # through the ranked files instead.
+            exts = ("*.py", "*.js", "*.ts", "*.tsx", "*.jsx", "*.rb", "*.go", "*.java", "*.php", "*.rs")
+            count = sum(len(list(root.rglob(e))) for e in exts)
+            if count == 0:
+                return ""
+            return (
+                f"\nThis is a **source-code repository** at {local_root} "
+                f"({count} source file(s) across {', '.join(exts)}). The loopback "
+                f"URL only serves the files over HTTP — it is NOT the audit "
+                f"surface. Audit the code with the local tools (search_glob, "
+                f"search_files, read_file). A finding about a directory listing "
+                f"on this mount is not a finding about the project."
+                + _source_audit_method()
+            )
     except OSError:
         return ""
 
