@@ -256,6 +256,45 @@ def _resolve_jailed(ctx: Any, raw_path: str) -> tuple[Path | None, Path | None, 
     return jail, resolved, None
 
 
+_NOISE_DIR_PARTS = frozenset({
+    ".git", ".svn", ".hg", "node_modules", "__pycache__", ".pytest_cache",
+    ".mypy_cache", ".ruff_cache", "vendor", "vendored", "third_party",
+    ".venv", "venv", "dist", "build", ".next", ".nuxt", "coverage",
+    "docs", "doc", "documentation", "fixtures", "samples", "sample",
+})
+# NOTE: "examples" is deliberately NOT excluded. Real projects (Shopify
+# Hydrogen) keep shipping application code under examples/ — the hydrogen
+# example IS the framework's reference app, and skipping it blinds the audit.
+_NOISE_SUFFIXES = (
+    ".lock", ".min.js", ".min.css", ".map", ".pyc", ".so", ".dylib",
+    "-lock.json", "-lock.yaml", "-lock.yml",
+)
+_NOISE_NAMES = frozenset({
+    "readme", "readme.md", "license", "license.md", "licence",
+    "changelog", "changelog.md", "changes.md", "contributing.md",
+    "code_of_conduct.md", "security.md",
+})
+
+
+def _is_noise_path(path: Path) -> bool:
+    """VCS metadata, vendored deps, lockfiles, docs — never the audit surface.
+
+    A source audit that spends its budget reading `.git/hooks/*.sample`,
+    `package-lock.json` or `README.md` ships nothing and (worse) lets the model
+    cite a changelog grep as proof of a vulnerability. Excluding these at the
+    glob step keeps the ranked file list honest.
+    """
+    parts = {p.lower() for p in path.parts}
+    if parts & _NOISE_DIR_PARTS:
+        return True
+    name = path.name.lower()
+    if name in _NOISE_NAMES:
+        return True
+    if name.startswith(("readme.", "license.", "licence.", "changelog.")):
+        return True
+    return name.endswith(_NOISE_SUFFIXES)
+
+
 def search_glob(args: dict[str, Any], ctx: Any) -> dict[str, Any]:
     """Glob opt-in search: jail-relative glob, fixed-string match, redacted hits."""
     raw_glob = str(args.get("glob", "") or "")
@@ -317,7 +356,7 @@ def search_glob(args: dict[str, Any], ctx: Any) -> dict[str, Any]:
         paths: list[Path] = []
         for root in roots:
             base = glob_from if glob_from is not None else root
-            paths.extend(p for p in base.glob(norm) if p.is_file())
+            paths.extend(p for p in base.glob(norm) if p.is_file() and not _is_noise_path(p))
         paths.sort()
     except (OSError, ValueError):
         _emit(ctx, "search_glob", {"code": "search.io_error"})
@@ -549,7 +588,7 @@ def search_files(args: dict[str, Any], ctx: Any) -> dict[str, Any]:
         files = (
             [resolved]
             if resolved.is_file()
-            else sorted(p for p in search_root.rglob("*") if p.is_file())
+            else sorted(p for p in search_root.rglob("*") if p.is_file() and not _is_noise_path(p))
         )
         for path in files:
             if time.monotonic() - started > budget_s:

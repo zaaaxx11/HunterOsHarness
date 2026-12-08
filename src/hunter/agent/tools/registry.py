@@ -745,6 +745,67 @@ def _create_finding_request(args: dict[str, Any], ctx: ToolContext) -> ToolOutco
             "sufficient for a finding.",
         )
 
+    # R7 — an evidence row may back exactly ONE finding. Reusing the same id for
+    # two different claims is the shape fabrication takes once R2/R3 pass: in the
+    # Shopify run a single changelog grep (EV-0002) was cited as proof of both an
+    # "open redirect" and a "reflected XSS". The ledger cannot tell whether the
+    # row supports the claim, but it CAN tell that the same observation was
+    # stretched over two findings.
+    reused: dict[str, str] = {}
+    try:
+        # The finding does not exist yet (this call creates it), so every
+        # existing finding is a legitimate reuse target.
+        for other in ctx.ledger.findings(ctx.run_id):
+            for eid in getattr(other, "evidence_ids", ()) or ():
+                if eid in evidence_ids:
+                    reused[eid] = other.id
+    except Exception:  # noqa: BLE001 — a read failure must not fabricate a block
+        reused = {}
+    if reused:
+        detail = ", ".join(f"{eid}->{fid}" for eid, fid in sorted(reused.items()))
+        return _blocked(
+            "finding.r7_evidence_reused",
+            f"RULE-E3: evidence already backs another finding ({detail}). One "
+            "observation proves at most one claim. Read the file or run the probe "
+            "that specifically shows THIS issue and cite that instead.",
+        )
+
+    # R8 — the cited evidence must be topically relevant to the claim.
+    # R2 only proves the id exists; it never checked that the row has anything to
+    # do with the vulnerability. This gate closes the specific failure that let a
+    # `.changeset/*.md` grep stand as proof of an open redirect: for a source-code
+    # claim (endpoint is a local path), every local_read hit must live in a source
+    # file, not documentation, lockfiles, VCS metadata or changelogs.
+    _DOC_PATH_MARKERS = (
+        ".git/", "readme", "license", "changelog", "changeset/", ".md\"",
+        ".md'", ".md,", "lock", "package-lock", "yarn.lock", "gemfile.lock",
+        "docs/", "doc/", "example", "fixture", "sample",
+    )
+    if endpoint and not endpoint.startswith(("http://", "https://")):
+        off_topic: list[str] = []
+        for eid in evidence_ids:
+            row = rows[eid]
+            if row["kind"] != "local_read":
+                continue
+            hits = (row["data"] or {}).get("hits") or []
+            real = [h for h in hits if isinstance(h, dict) and h.get("path")]
+            if not real:
+                continue
+            allowed = [
+                h for h in real
+                if not any(m in str(h.get("path", "")).lower() for m in _DOC_PATH_MARKERS)
+            ]
+            if not allowed:
+                off_topic.append(eid)
+        if off_topic:
+            return _blocked(
+                "finding.r8_evidence_off_topic",
+                f"RULE-E4: evidence {off_topic} cites only documentation, "
+                "changelog, lockfile, fixture or .git paths. Those cannot prove a "
+                "code vulnerability. Read the actual source file that implements "
+                "the behaviour and cite that read.",
+            )
+
     # R4 — scope: the endpoint must belong to the target origin or an allowed
     # host. Skip for "." (the sentinel meaning "not an HTTP surface") so a
     # contract finding with no URL to check passes without lying about it.
