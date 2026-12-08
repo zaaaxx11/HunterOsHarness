@@ -348,6 +348,28 @@ def _surface_hint(url: str, local_root: str | None) -> str:
             _p = _up(url)
             if _p.scheme in ("http", "https") and _p.netloc.lower() in ("github.com", "www.github.com"):
                 _parts = [s for s in _p.path.split("/") if s]
+                # GitHub's own routes. The FIRST path segment decides: when it
+                # is one of these, the URL is the platform, not an org — treating
+                # `github.com/login` as org "login" told the model to audit a
+                # repository that does not exist, and it crawled the login page.
+                _PLATFORM = frozenset({
+                    "login", "logout", "signup", "join", "session", "password_reset",
+                    "features", "events", "settings", "notifications", "marketplace",
+                    "pricing", "about", "enterprise", "security", "topics",
+                    "collections", "sponsors", "orgs", "users", "search", "new",
+                    "explore", "trending", "apps", "site", "contact", "readme",
+                    "customer-stories", "solutions", "team", "premium-support",
+                    "github-copilot", "copilot", "dashboard", "account",
+                })
+                if _parts and _parts[0].lower() in _PLATFORM:
+                    return (
+                        f"\nThis is a **GitHub platform page** "
+                        f"(github.com/{'/'.join(_parts[:2])}) — NOT the org/repo "
+                        f"audit surface. It is GitHub's own website, out of scope "
+                        f"for this engagement. Do not spend probes here. Go back to "
+                        f"the source-code surface: list the org's repos via the "
+                        f"GitHub API and audit the cloned code instead."
+                    )
                 if _parts:
                     _org = _parts[0]
                     _repo = _parts[1] if len(_parts) > 1 else None
@@ -358,22 +380,30 @@ def _surface_hint(url: str, local_root: str | None) -> str:
                             f"REPO SOURCE CODE, not the GitHub website. "
                             f"DO NOT probe github.com/login, github.com/signup, "
                             f"or any GitHub platform pages — those are out of scope. "
-                            f"Use git_clone to clone the repo, then local_read to "
-                            f"read source files, and audit the code for vulnerabilities "
-                            f"(SSRF, SQLi, XSS, RCE, secrets, auth flaws, etc.). "
-                            f"http_request against github.com is NOT the audit method here."
+                            f"Use shell_exec to run `git clone --depth 1 "
+                            f"https://github.com/{_org}/{_repo} /tmp/audit-{_repo}`, "
+                            f"then audit the cloned tree with the local tools: "
+                            f"search_glob to list files, search_files to grep the code, "
+                            f"read_file to read a file. Audit the code for "
+                            f"vulnerabilities (SSRF, SQLi, XSS, RCE, secrets, auth flaws, "
+                            f"etc.). http_request against github.com is NOT the audit "
+                            f"method here."
                         )
                     else:
                         return (
                             f"\nThis is a **GitHub organization** (github.com/{_org}). "
                             f"The audit surface is the SOURCE CODE of the repos under "
                             f"this org. DO NOT probe github.com/login, signup, or any "
-                            f"GitHub platform pages. First, list the repos for "
-                            f"{_org} (use http_request on the GitHub API: "
-                            f"https://api.github.com/orgs/{_org}/repos?per_page=100), "
-                            f"then git_clone each repo and audit the source code for "
-                            f"vulnerabilities. http_request against github.com web pages "
-                            f"is NOT the audit method here."
+                            f"GitHub platform pages. "
+                            f"STEP 1: list repos with http_request on the GitHub API: "
+                            f"GET https://api.github.com/orgs/{_org}/repos?per_page=100 "
+                            f"(JSON array; read full_name and clone_url). "
+                            f"STEP 2: for each repo, shell_exec `git clone --depth 1 "
+                            f"<clone_url> /tmp/audit-<repo>`, then audit the clone with "
+                            f"search_glob (list), search_files (grep), read_file (read). "
+                            f"STEP 3: audit the code for vulnerabilities and report "
+                            f"evidence-backed findings. http_request against github.com "
+                            f"web pages is NOT the audit method here."
                         )
         except Exception:  # noqa: BLE001
             pass

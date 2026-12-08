@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import sys
 import threading
 import time
@@ -380,6 +381,24 @@ def wonder_followups(
     return out
 
 
+def _local_scope(local_root: str, parent: ScopeSet) -> ScopeSet:
+    """Scope for hunting a cloned tree: the clone root, still inside the parent set.
+
+    A clone lives in /tmp, not on the authorized host, so it needs its own
+    ``local_roots`` entry — otherwise the scope gate blocks every local read and
+    the source audit sees nothing. The parent's hosts are carried over so any
+    lookup the audit still performs stays inside the approved set.
+    """
+    return ScopeSet(
+        allowed_hosts=parent.allowed_hosts,
+        allow_subdomains=parent.allow_subdomains,
+        name=f"{parent.name}+clone",
+        local_roots=(str(local_root),),
+        exclude_hosts=parent.exclude_hosts,
+        allow_private_ips=parent.allow_private_ips,
+    )
+
+
 @dataclass
 class RagConfig:
     state_dir: Path
@@ -461,6 +480,65 @@ class RagLoop:
             "allow_private_ips": bool(getattr(scope, "allow_private_ips", False)),
         }
 
+    def _discover_github_repos(self, org: str, existing: set[str], limit: int = 30) -> list[str]:
+        """List a GitHub org's repos via the public API (unauth: 60 req/h).
+
+        A GitHub ORG target has no meaningful web surface — the audit surface is
+        the SOURCE CODE of its repos. Scraping the org page yields only platform
+        links (/login, /features, /events), which is exactly how a Shopify hunt
+        spent an hour crawling GitHub's own login page.
+
+        Returns repo URLs not already queued. Network/auth failures return [] so
+        the caller falls back to the normal crawl (never crashes the cycle).
+        """
+        import urllib.request
+
+        url = f"https://api.github.com/orgs/{org}/repos?per_page=100&sort=pushed"
+        headers = {"Accept": "application/vnd.github+json", "User-Agent": "hunteros-audit"}
+        token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8", "replace"))
+        except Exception as exc:  # noqa: BLE001 — discovery is an aid, never fatal
+            _rag_log(f"[rag] repo discovery failed for {org}: {type(exc).__name__}: {exc}")
+            return []
+
+        repos = data if isinstance(data, list) else (data.get("repos") or data.get("items") or [])
+        out: list[str] = []
+        for repo in repos[:limit]:
+            if not isinstance(repo, dict):
+                continue
+            # full_name is the only trustworthy field ("org/repo"). A bare
+            # "name" would mint github.com/<repo> — an ORG-shaped URL for a repo,
+            # which then gets treated as a different audit target entirely.
+            full_name = repo.get("full_name")
+            if not full_name or "/" not in str(full_name):
+                continue
+            if repo.get("archived") or repo.get("fork"):
+                continue
+            repo_url = f"https://github.com/{full_name}"
+            if repo_url in existing or repo_url in out:
+                continue
+            out.append(repo_url)
+        _rag_log(f"[rag] repo discovery: {org} -> {len(out)} repo(s) queued")
+        return out
+
+    def _seed_github_org(self) -> str | None:
+        """The org when the SEED target is a GitHub org (one path segment)."""
+        try:
+            p = urlparse(self.config.target or "")
+        except Exception:  # noqa: BLE001
+            return None
+        if p.netloc.lower() not in ("github.com", "www.github.com"):
+            return None
+        parts = [s for s in p.path.split("/") if s]
+        if len(parts) == 1:
+            return parts[0]
+        return None
+
     def _enqueue(self, target: str, parent_finding_id: str | None = None) -> bool:
         from hunter._daemon_shim import _validate_hunt_task
 
@@ -504,6 +582,48 @@ class RagLoop:
             return False
         return True
 
+    def _clone_github_repo(self, target: str) -> str | None:
+        """Clone a GitHub repo target and return the local directory.
+
+        Source audit means reading code, not GET-ing github.com. A repo URL is
+        cloned shallow into /tmp and the clone is what gets hunted. Returns None
+        when the URL is not a repo or the clone failed (caller falls back).
+        """
+        import subprocess
+
+        try:
+            p = urlparse(target)
+        except Exception:  # noqa: BLE001
+            return None
+        if p.netloc.lower() not in ("github.com", "www.github.com"):
+            return None
+        parts = [s for s in p.path.split("/") if s]
+        if len(parts) < 2:
+            return None
+        org, repo = parts[0], parts[1].removesuffix(".git")
+        safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in f"{org}-{repo}")
+        dest = Path("/tmp") / f"audit-{safe}"
+        if dest.is_dir() and any(dest.iterdir()):
+            _rag_log(f"[rag] clone: reusing {dest}")
+            return str(dest)
+        clone_url = f"https://github.com/{org}/{repo}.git"
+        try:
+            proc = subprocess.run(
+                ["git", "clone", "--depth", "1", "--single-branch", clone_url, str(dest)],
+                capture_output=True, text=True, timeout=180,
+            )
+        except Exception as exc:  # noqa: BLE001 — clone must never kill the loop
+            _rag_log(f"[rag] clone failed {clone_url}: {type(exc).__name__}: {exc}")
+            return None
+        if proc.returncode != 0:
+            _rag_log(
+                f"[rag] clone failed {clone_url} (rc={proc.returncode}): "
+                f"{(proc.stderr or '').strip()[:160]}"
+            )
+            return None
+        _rag_log(f"[rag] clone OK {clone_url} -> {dest}")
+        return str(dest)
+
     def _run_inline(self, target: str, task: dict) -> bool:
         """Run one child hunt in-process — no daemon, no queue.
 
@@ -511,6 +631,10 @@ class RagLoop:
         and relied on a supervisor to drain it. With the daemon gone that queue
         is a black hole, so a hunt could report success having scanned nothing.
         Run the child here and let its findings land in the ledger immediately.
+
+        A GitHub REPO child is cloned first and the CLONE is hunted: the audit
+        surface is the source code, and GET-ing github.com would only crawl
+        GitHub's own pages.
         """
         from hunter.hunt import run_hunt
 
@@ -520,10 +644,15 @@ class RagLoop:
             from hunter.llm.budget import RunBudget
 
             budget = RunBudget(wall_seconds=slice_s, max_cost_usd=0.0, max_iterations=0 if slice_s == float("inf") else max(1, int(slice_s / 30)))
+
+        hunt_target = target
+        clone_root = self._clone_github_repo(target)
+        if clone_root:
+            hunt_target = clone_root
         try:
             outcome = run_hunt(
-                target,
-                scope=self.config.scope,
+                hunt_target,
+                scope=self.config.scope if not clone_root else _local_scope(clone_root, self.config.scope),
                 engine_name=str(self.config.engine),
                 state_dir=self.state_dir,
                 budget=budget,
@@ -717,6 +846,23 @@ class RagLoop:
             if enqueued_for_finding > 0 or already_queued:
                 mark_followed(self.state_dir, fid)
                 followed.add(fid)
+
+        # GitHub ORG discovery: once per run, replace the meaningless platform
+        # crawl with the actual audit surface (the org's repos). Guarded by the
+        # persisted "github_org_discovered" flag so it fires exactly once.
+        _org = self._seed_github_org()
+        if _org and not state.get("github_org_discovered"):
+            for repo_url in self._discover_github_repos(_org, existing):
+                if pending >= budget.max_total_pending:
+                    break
+                if self._enqueue(repo_url):
+                    enqueued.append(repo_url)
+                    existing.add(repo_url)
+                    pending += 1
+            update_rag_state(
+                self.state_dir,
+                lambda latest: latest.__setitem__("github_org_discovered", True),
+            )
 
         # High-water guard: fill with REAL scope targets, not the seed URL
         # wearing a query-string hat. `?rag-cycle=N` dials the same endpoint

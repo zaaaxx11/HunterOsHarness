@@ -2061,12 +2061,20 @@ def build_registry(
     # absent from every run: a hunt could not resolve DNS, inventory TLS, or read
     # an archive. Registered like the toolchain: after the built-ins, before the
     # drop-in plugins, so a plugin may override but never shadow.
+    #
+    # The sibling modules live in ``hunter.agent`` (``tools_local.py``), NOT in
+    # ``hunter.agent.tools`` — the leading ``..`` is load-bearing. With a single
+    # dot the import resolved to ``hunter.agent.tools.tools_local``, which does
+    # not exist, and the bare ``except`` below turned that ModuleNotFoundError
+    # into a harmless-looking ``register_unavailable``: every tool in this block
+    # was silently missing from the schema (read_file, search_files, dns_lookup,
+    # tls_inventory, archive_read ...). A hunt could not read source code at all.
     for _module_name, _register_name in (
-        (".tools_network", "register_network_tools"),
-        (".tools_local", "register_local_tools"),
-        (".tools_expand", "register_expand_tools"),
-        (".tools_verify", "register_verify_tool"),
-        (".tool_forge", "register_forge_tools"),
+        ("..tools_network", "register_network_tools"),
+        ("..tools_local", "register_local_tools"),
+        ("..tools_expand", "register_expand_tools"),
+        ("..tools_verify", "register_verify_tool"),
+        ("..tool_forge", "register_forge_tools"),
     ):
         try:
             _mod = importlib.import_module(_module_name, __package__)
