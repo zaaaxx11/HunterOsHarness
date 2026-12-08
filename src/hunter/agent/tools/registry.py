@@ -598,7 +598,7 @@ def _report_finding(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
     """Lightweight finding — 3 params, auto-fills the rest from context."""
     import uuid
 
-    from hunter.kernel.findings import Confidence, Severity
+    from hunter.kernel.findings import Severity
 
     title = str(args.get("title", "")).strip()
     severity_str = str(args.get("severity", "medium")).strip().lower()
@@ -609,8 +609,6 @@ def _report_finding(args: dict[str, Any], ctx: ToolContext) -> ToolOutcome:
             result_for_model="title and description are required")
 
     sev_map = {s.value: s for s in Severity}
-    conf_map = {c.value: c for c in Confidence}
-    severity = sev_map.get(severity_str, Severity.MEDIUM)
 
     # Auto-generate the heavy fields
     check_id = f"CK-{uuid.uuid4().hex[:8]}"
@@ -795,7 +793,12 @@ def _create_finding_request(args: dict[str, Any], ctx: ToolContext) -> ToolOutco
                 h for h in real
                 if not any(m in str(h.get("path", "")).lower() for m in _DOC_PATH_MARKERS)
             ]
-            if not allowed:
+            # MAJORITY rule, not "at least one". A grep that returns 18 hits in
+            # `.docs/` and one incidental hit in `.github/workflows/` is a
+            # documentation search — accepting it because one path happens to
+            # escape the marker list is how a docs hit became "proof" of an
+            # exposed package.json. More than half the evidence must be real code.
+            if len(allowed) * 2 <= len(real):
                 off_topic.append(eid)
         if off_topic:
             return _blocked(

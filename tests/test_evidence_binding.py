@@ -90,3 +90,31 @@ def test_evidence_reuse_is_refused(tmp_path):
     )
     assert second.blocked is True, second
     assert second.code == "finding.r7_evidence_reused", second
+
+def test_mixed_doc_majority_is_refused(tmp_path):
+    """18 docs hits + 2 incidental non-doc hits is still a docs search."""
+    ctx, ledger = _ctx(tmp_path)
+    hits = [{"path": ".docs/dependencies.md", "line": i, "text": "x"} for i in range(18)]
+    hits += [{"path": ".github/workflows/bundle-size.yml", "line": 1, "text": "y"},
+             {"path": ".github/pull_request_template.md", "line": 2, "text": "z"}]
+    ev = _add_evidence(ledger, "R-test", hits)
+    out = _claim(ctx, [ev], "package.json reveals dependency versions")
+    assert out.blocked is True, out
+    assert out.code == "finding.r8_evidence_off_topic", out
+
+
+def test_pure_source_majority_is_accepted(tmp_path):
+    ctx, ledger = _ctx(tmp_path)
+    hits = [{"path": f"lib/mod{i}.rb", "line": i, "text": "redirect_to x"} for i in range(6)]
+    hits.append({"path": "README.md", "line": 1, "text": "docs"})
+    ev = _add_evidence(ledger, "R-test", hits)
+    out = _claim(ctx, [ev], "Open redirect in money helper")
+    assert out.blocked is False, out
+
+
+def test_report_finding_tool_is_not_broken():
+    """report_finding used to ImportError on a symbol that does not exist."""
+    from hunter.agent.tools.registry import _report_finding  # noqa: F401
+    import inspect
+    src = inspect.getsource(_report_finding)
+    assert "Confidence" not in src, "report_finding imports a symbol that no longer exists"
