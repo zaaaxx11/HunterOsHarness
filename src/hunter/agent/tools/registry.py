@@ -774,10 +774,15 @@ def _create_finding_request(args: dict[str, Any], ctx: ToolContext) -> ToolOutco
     # `.changeset/*.md` grep stand as proof of an open redirect: for a source-code
     # claim (endpoint is a local path), every local_read hit must live in a source
     # file, not documentation, lockfiles, VCS metadata or changelogs.
-    _DOC_PATH_MARKERS = (
-        ".git/", ".github/", ".gitlab/", "readme", "license", "changelog",
-        "changeset/", ".md\"", ".md'", ".md,", "lock", "package-lock",
-        "yarn.lock", "gemfile.lock", "docs/", "doc/", "example", "fixture", "sample",
+    # Code extensions. R8 used to be a BLACKLIST of doc paths, which is
+    # whack-a-mole: each run surfaced a new flavour (.changeset/, then .docs/,
+    # then .github/, then .agents/). Inverting it to a whitelist ends the game —
+    # if the cited read is not a source file, it cannot prove a code claim.
+    _CODE_EXTS = (
+        ".py", ".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs", ".rb", ".go",
+        ".java", ".kt", ".kts", ".php", ".rs", ".c", ".cc", ".cpp", ".cxx",
+        ".h", ".hpp", ".cs", ".swift", ".scala", ".sol", ".sh", ".bash",
+        ".lua", ".pl", ".pm", ".ex", ".exs", ".erl", ".clj", ".vue", ".svelte",
     )
     if endpoint and not endpoint.startswith(("http://", "https://")):
         off_topic: list[str] = []
@@ -794,16 +799,14 @@ def _create_finding_request(args: dict[str, Any], ctx: ToolContext) -> ToolOutco
                 # present in audit directory" got filed against a gem README.
                 off_topic.append(eid)
                 continue
-            allowed = [
+            code_hits = [
                 h for h in real
-                if not any(m in str(h.get("path", "")).lower() for m in _DOC_PATH_MARKERS)
+                if str(h.get("path", "")).lower().endswith(_CODE_EXTS)
             ]
             # MAJORITY rule, not "at least one". A grep that returns 18 hits in
             # `.docs/` and one incidental hit in `.github/workflows/` is a
-            # documentation search — accepting it because one path happens to
-            # escape the marker list is how a docs hit became "proof" of an
-            # exposed package.json. More than half the evidence must be real code.
-            if len(allowed) * 2 <= len(real):
+            # documentation search. More than half the evidence must be code.
+            if len(code_hits) * 2 <= len(real):
                 off_topic.append(eid)
         if off_topic:
             return _blocked(
@@ -820,14 +823,17 @@ def _create_finding_request(args: dict[str, Any], ctx: ToolContext) -> ToolOutco
     # through: it is GitHub's platform page, not the audited organization's code,
     # and missing headers are non-qualifying anyway.
     try:
-        from hunter.agent.github_url import PLATFORM as _PLAT_KIND, kind_of as _gh_kind
-        if _gh_kind(endpoint) == _PLAT_KIND:
+        from hunter.agent.github_url import (
+            ORG as _ORG_KIND, PLATFORM as _PLAT_KIND, ROOT as _ROOT_KIND,
+            kind_of as _gh_kind,
+        )
+        _ek = _gh_kind(endpoint)
+        if _ek in (_PLAT_KIND, _ROOT_KIND):
             return _blocked(
                 "finding.r9_github_platform",
-                "RULE-E5: the endpoint is a GitHub platform page (login, signup, "
-                "features, marketplace, ...), not the audited organization's code. "
-                "GitHub's own site is out of scope for this engagement; audit the "
-                "cloned repository instead.",
+                f"RULE-E5: the endpoint is a GitHub platform page ({endpoint}), not "
+                "the audited organization's code. GitHub's own site is out of scope "
+                "for this engagement; audit the cloned repository instead.",
             )
     except Exception:  # noqa: BLE001 — classification is advisory, never fatal
         pass
