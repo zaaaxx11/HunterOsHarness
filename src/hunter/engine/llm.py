@@ -52,6 +52,28 @@ _LLM_NOT_READY = (
 )
 
 
+def _local_root_of(target: Any) -> str:
+    """The local directory this target is being audited from, or "".
+
+    A local-directory hunt reaches the engine as a loopback URL
+    (``http://127.0.0.1:PORT/``) with the real directory recorded in the scope's
+    ``local_roots`` (and, older callers, in ``target.notes``). Using the URL as
+    the jail pointed every local tool at a loopback address, so search_glob and
+    search_files refused every real path and the audit concluded "0 files, no
+    surface" on a full clone.
+    """
+    scope = getattr(target, "scope", None)
+    roots = getattr(scope, "local_roots", ()) or ()
+    if roots:
+        return str(roots[0])
+    notes = getattr(target, "notes", None) or {}
+    for key in ("local_root", "path"):
+        value = notes.get(key) if isinstance(notes, dict) else None
+        if value:
+            return str(value)
+    return ""
+
+
 class LLMEngine:
     """Agent-loop-backed brain implementing :class:`hunter.engine.base.EngineDriver`."""
 
@@ -119,7 +141,13 @@ class LLMEngine:
                 # toolchain._local_root reads args["path"] OR config["local_root"];
                 # forge_build/slither_run are called with no args, so the local
                 # root must ride here or both fail closed with toolchain.no_root.
-                "local_root": target.url,
+                #
+                # This must be the SCOPE's local root, never target.url: a local
+                # directory hunt is mounted on a loopback URL, so target.url is
+                # "http://127.0.0.1:PORT/" — pointing the jail there made
+                # search_glob/search_files refuse every real path, and the audit
+                # reported "surface empty, 0 files" on a 56-file clone.
+                "local_root": _local_root_of(target),
             },
         )
         # M8 F1: daemon/hunter-mode hunts auto-allow approval-danger tools
