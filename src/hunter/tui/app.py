@@ -466,7 +466,8 @@ class HunterTui(App[None]):
             with TabPane("Hunt", id="tab-hunt"):
                 yield Static(
                     "H U N T E R O S  ·  H U N T  C O N F I G",
-                    id="hunt-header", classes="section-header",
+                    id="hunt-header",
+                    classes="section-header",
                 )
                 yield HuntForm(id="hunt-form")
             with TabPane("Dashboard", id="tab-dashboard"):
@@ -475,9 +476,7 @@ class HunterTui(App[None]):
                     "No runs yet — press [b]d[/b] to run the demo scan.",
                     id="dashboard-empty",
                 )
-                yield _RunTable(
-                    id="runs-table", cursor_type="row", zebra_stripes=True
-                )
+                yield _RunTable(id="runs-table", cursor_type="row", zebra_stripes=True)
 
             with TabPane("Findings", id="tab-findings"):
                 yield Static("F I N D I N G S", id="findings-header", classes="section-header")
@@ -486,26 +485,20 @@ class HunterTui(App[None]):
                     "No findings yet — run a scan, then pick a run on the Dashboard.",
                     id="findings-empty",
                 )
-                yield DataTable(
-                    id="findings-table", cursor_type="row", zebra_stripes=True
-                )
+                yield DataTable(id="findings-table", cursor_type="row", zebra_stripes=True)
                 yield Static(
                     "Select a finding (Enter) to inspect its evidence.",
                     id="finding-detail",
                 )
             with TabPane("Events", id="tab-events"):
                 yield Static("L I V E   E V E N T S", id="events-header", classes="section-header")
-                yield RichLog(
-                    id="events-log", markup=True, highlight=True, wrap=True, max_lines=2000
-                )
+                yield RichLog(id="events-log", markup=True, highlight=True, wrap=True, max_lines=2000)
             with TabPane("Live", id="tab-hunt-live"):
                 yield Static("L I V E   H U N T", id="hunt-live-header", classes="section-header")
                 yield Static("hunt status: checking…", id="hunt-summary")
                 yield Static("agent: idle", id="hunt-agent")
                 yield Static("progress: idle", id="hunt-progress")
-                yield DataTable(
-                    id="hunt-findings", cursor_type="row", zebra_stripes=True
-                )
+                yield DataTable(id="hunt-findings", cursor_type="row", zebra_stripes=True)
                 yield Input(placeholder="steer the hunt…  ( enter to send )", id="hunt-steer")
             with TabPane("Engine", id="tab-engine"):
                 yield Static("E N G I N E", id="engine-header", classes="section-header")
@@ -531,7 +524,9 @@ class HunterTui(App[None]):
                     yield Label("Password / SSH key path", classes="deploy-label")
                     yield Input(placeholder="VPS password", password=True, id="deploy-pass")
                     yield Input(
-                        placeholder="~/.ssh/id_rsa", value="~/.ssh/id_rsa", id="deploy-key",
+                        placeholder="~/.ssh/id_rsa",
+                        value="~/.ssh/id_rsa",
+                        id="deploy-key",
                     )
                     yield Label("Remote install path", classes="deploy-label")
                     yield Input(placeholder="~/.hunteros", value="~/.hunteros", id="deploy-remote")
@@ -542,9 +537,7 @@ class HunterTui(App[None]):
                         yield Button("Ping", id="deploy-ping", variant="default")
                         yield Button("Clear log", id="deploy-clear", variant="default")
                 yield Static("status: idle", id="deploy-status")
-                yield RichLog(
-                    id="deploy-log", markup=True, highlight=True, wrap=True, max_lines=2000
-                )
+                yield RichLog(id="deploy-log", markup=True, highlight=True, wrap=True, max_lines=2000)
         yield Static(
             f"hunter {__version__} · model (loading) · tier basic · engine (loading)",
             id="status-bar",
@@ -607,7 +600,7 @@ class HunterTui(App[None]):
             f"engine {'running' if status.get('running') else 'stopped'}",
             f"queue: {status.get('queue_pending', 0)} pending",
         ]
-        if status.get('paused'):
+        if status.get("paused"):
             lines.append("⏸️ paused")
         self.query_one("#engine-report", Static).update("\n".join(lines))
         try:
@@ -625,6 +618,7 @@ class HunterTui(App[None]):
     async def refresh_config(self) -> None:
         def _read() -> str:
             from hunter.llm.config import load_config
+
             try:
                 cfg = load_config()
             except Exception:
@@ -634,6 +628,7 @@ class HunterTui(App[None]):
                 key = "inline key present" if provider.api_key else (provider.key_env or "keyless")
                 rows.append(f"{name}: {key}")
             return "\n".join(rows)
+
         self.query_one("#config-report", Static).update(await asyncio.to_thread(_read))
 
     def action_start_engine(self) -> None:
@@ -664,9 +659,17 @@ class HunterTui(App[None]):
 
     # -- arrow-key tab cycling ------------------------------------------------
     _TAB_ORDER = [
-        "tab-home", "tab-chat", "tab-hunt", "tab-dashboard", "tab-findings",
-        "tab-events", "tab-hunt-live", "tab-engine", "tab-config",
-        "tab-doctor", "tab-deploy",
+        "tab-home",
+        "tab-chat",
+        "tab-hunt",
+        "tab-dashboard",
+        "tab-findings",
+        "tab-events",
+        "tab-hunt-live",
+        "tab-engine",
+        "tab-config",
+        "tab-doctor",
+        "tab-deploy",
     ]
 
     def action_next_tab(self) -> None:
@@ -819,6 +822,7 @@ class HunterTui(App[None]):
         self._disable_deploy_buttons(True)
         try:
             from hunter.tui.deploy import DeployWorker
+
             worker = DeployWorker(form)
             await worker.run(log)
             status.update("status: deploy complete")
@@ -834,6 +838,7 @@ class HunterTui(App[None]):
             self.query_one("#deploy-status", Static).update("status: no host entered")
             return
         from hunter.tui.deploy import deploy_ping_sync
+
         ok, msg = deploy_ping_sync(form)
         log = self.query_one("#deploy-log", RichLog)
         status = self.query_one("#deploy-status", Static)
@@ -863,8 +868,7 @@ class HunterTui(App[None]):
         ]
         if last.get("run_id"):
             summary.append(
-                f"last run: {last['run_id']} · {last.get('status', '?')} · "
-                f"{last.get('findings', 0)} findings"
+                f"last run: {last['run_id']} · {last.get('status', '?')} · {last.get('findings', 0)} findings"
             )
 
         agent_lines = ["agent: idle"]
@@ -1024,10 +1028,8 @@ class HunterTui(App[None]):
             shown = [
                 f
                 for f in shown
-                if needle in (
-                    f"{f.id} {f.key} {f.title} {f.endpoint} "
-                    f"{_value(f.severity)} {_value(f.status)}"
-                ).lower()
+                if needle
+                in (f"{f.id} {f.key} {f.title} {f.endpoint} {_value(f.severity)} {_value(f.status)}").lower()
             ]
         table.clear()
         for finding in shown:
@@ -1074,9 +1076,7 @@ class HunterTui(App[None]):
         try:
             finding = self._ledger.get_finding(finding_id)
             evidence_rows = [
-                item
-                for item in self._ledger.evidence(finding.run_id)
-                if item["id"] in finding.evidence_ids
+                item for item in self._ledger.evidence(finding.run_id) if item["id"] in finding.evidence_ids
             ]
         except Exception:
             return
@@ -1089,9 +1089,7 @@ class HunterTui(App[None]):
         with contextlib.suppress(Exception):
             self.query_one("#finding-detail", Static).update(detail)
 
-    def _render_finding(
-        self, finding: Finding, evidence_rows: list[dict[str, Any]]
-    ) -> RichTable:
+    def _render_finding(self, finding: Finding, evidence_rows: list[dict[str, Any]]) -> RichTable:
         table = RichTable(show_header=False, box=box.SIMPLE_HEAD, expand=True, pad_edge=False)
         table.add_column("field", style="bold dim", no_wrap=True)
         table.add_column("value")
@@ -1103,8 +1101,12 @@ class HunterTui(App[None]):
             (finding.title, "bold"),
         )
         meta_line = Text.assemble(
-            ("severity ", "dim"), severity, ("    status ", "dim"), status,
-            ("    cwe ", "dim"), (finding.cwe or "—", ""),
+            ("severity ", "dim"),
+            severity,
+            ("    status ", "dim"),
+            status,
+            ("    cwe ", "dim"),
+            (finding.cwe or "—", ""),
         )
         table.add_row("", title_line)
         table.add_row("", meta_line)
